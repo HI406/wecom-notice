@@ -1,7 +1,7 @@
 /* 消息中转站 Service Worker：缓存静态外壳与资源，支持离线打开已访问页面与 PWA 安装。 */
 'use strict';
 
-var CACHE_NAME = 'wecom-shell-v1';
+var CACHE_NAME = 'wecom-shell-v2';
 var CORE_ASSETS = [
   '/manifest.webmanifest',
   '/assets/icon-192.png',

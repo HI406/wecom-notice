@@ -80,9 +80,9 @@
         });
       });
     }
-    function pageHead(title, sub, helpId) {
+    function pageHead(title, sub, extraActions) {
       return '<div class="int-page-head"><div><h1 id="int-title" tabindex="-1">' + esc(title) + '</h1>' + (sub ? '<p class="int-lead">' + esc(sub) + '</p>' : '') + '</div>' +
-        '<div class="page-actions"><button type="button" class="btn btn-quiet btn-sm" id="int-open-manager">已有配置管理</button></div></div>';
+        '<div class="page-actions">' + (extraActions || '') + '<button type="button" class="btn btn-quiet btn-sm" id="int-open-manager">已有配置管理</button></div></div>';
     }
     function progress(labels, current) {
       var html = '<ol class="int-progress" aria-label="配置进度">';
@@ -305,12 +305,17 @@
     }
     function renderPushDone() {
       var p = s.push, bot = currentPushBot();
-      var h = pageHead('通知发送已确认收到', '最后一步，以你和手机实际收到为准。');
-      h += '<section class="card int-done"><div class="int-done-mark" aria-hidden="true">✓</div><h2 id="int-done-title" tabindex="-1">发送通知已经配通</h2><p class="int-lead">发往第 1 步所选配置' + esc(botConfigLabel(bot)) + '的通知已通过两次真实验证。</p><ul class="int-done-list"><li><span>平台自测</span><strong>你已在微信确认收到</strong></li><li><span>你的程序测试</span><strong>服务端收到请求，微信确认收到</strong></li></ul>';
-      if (p.secret) h += '<div class="int-actions int-actions-wrap"><button type="button" class="btn btn-soft" data-int-copy="' + esc(C.buildPushConfig(bot.send_url, p.secret, p.message).text) + '" data-idle-label="复制已通过验证的配置">复制已通过验证的配置</button></div>';
-      h += '<div class="int-actions int-actions-wrap">' + (s.intent === 'both' ? '<button type="button" class="btn btn-primary btn-lg" id="int-go-receive">下一步：配置接收回复</button><span class="int-spacer"></span>' : '<span class="int-spacer"></span>') + '<button type="button" class="btn btn-ghost" id="int-push-again">再配一个通知</button></div>';
-      if (s.intent !== 'both') h += '<p class="int-muted int-small int-center">你只需要发送通知，配置到这里就完成了，不需要设置 Webhook 或读取凭证。</p>';
-      h += '</section>'; return h;
+      var actions = (s.intent === 'both' ? '<button type="button" class="btn btn-primary btn-sm" id="int-go-receive">下一步：配置接收回复</button>' : '') +
+        '<button type="button" class="btn btn-ghost btn-sm" id="int-push-again">再配一个通知</button>';
+      var h = pageHead('通知发送已确认收到', '最后一步，以你和手机实际收到为准。', actions);
+      h += '<section class="card int-done int-done-wide">' +
+        '<div class="int-done-hero"><div class="int-done-mark" aria-hidden="true">✓</div><div><div class="int-done-eyebrow">配置完成</div><h2 id="int-done-title" tabindex="-1">发送通知已经配通</h2><p class="int-lead">发往第 1 步所选配置' + esc(botConfigLabel(bot)) + '的通知已通过两次真实验证。</p></div></div>' +
+        '<div class="int-done-panel"><div class="int-done-panel-head"><span>平台自测</span><span class="badge ok">全部通过</span></div><ul class="int-done-list"><li><span>平台自测</span><strong>你已在微信确认收到</strong></li><li><span>你的程序测试</span><strong>服务端收到请求，微信确认收到</strong></li></ul></div>' +
+        '<div class="int-done-foot">' +
+        (p.secret ? '<button type="button" class="btn btn-soft" data-int-copy="' + esc(C.buildPushConfig(bot.send_url, p.secret, p.message).text) + '" data-idle-label="复制已通过验证的配置">' + ctx.icon('copy', 15) + '<span>复制已通过验证的配置</span></button>' : '') +
+        '<p class="int-done-note">' + ctx.icon('shield', 15) + '<span>' + (s.intent === 'both' ? '通知发送链路已准备就绪，接下来配置微信回复的接收方式。' : '你只需要发送通知，配置到这里就完成了，不需要设置 Webhook 或读取凭证。') + '</span></p>' +
+        '</div></section>';
+      return h;
     }
 
     function bindScreen() {
@@ -655,11 +660,15 @@
 
     function renderRecvDone() {
       var c = s.recv.completed || {}, b = botById(c.botId);
-      var h = pageHead('接收回复已配通', '平台和微信两端都已经过真实验证。');
-      h += '<section class="card int-done"><div class="int-done-mark" aria-hidden="true">✓</div><h2 id="int-done-title" tabindex="-1">接收回复已经配置完成</h2><p class="int-lead">配置' + esc(botConfigLabel(b)) + '的回复接收已验证。</p><ul class="int-done-list">';
+      var actions = '<button type="button" class="btn btn-primary btn-sm" id="int-recv-go-overview">返回概览</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" id="int-recv-again">再配置一种接收方式</button>';
+      var h = pageHead('接收回复已配通', '平台和微信两端都已经过真实验证。', actions);
+      h += '<section class="card int-done int-done-wide">' +
+        '<div class="int-done-hero"><div class="int-done-mark" aria-hidden="true">✓</div><div><div class="int-done-eyebrow">配置完成</div><h2 id="int-done-title" tabindex="-1">接收回复已经配置完成</h2><p class="int-lead">配置' + esc(botConfigLabel(b)) + '的回复接收已验证。</p></div></div>' +
+        '<div class="int-done-panel"><div class="int-done-panel-head"><span>平台自测</span><span class="badge ok">全部通过</span></div><ul class="int-done-list">';
       if (c.method === 'webhook') h += '<li><span>签名与平台测试</span><strong>你的服务已收到并返回成功</strong></li><li><span>微信真实回复</span><strong>平台已收到，并成功推送到你的地址</strong></li>';
       else h += '<li><span>只读凭证权限</span><strong>仅能读取当前应用收到的回复</strong></li><li><span>微信真实回复</span><strong>已用这条凭证通过 API 拉到</strong></li>';
-      h += '</ul><div class="int-actions int-actions-wrap"><button type="button" class="btn btn-ghost" id="int-recv-again">再配置一种接收方式</button><span class="int-spacer"></span><button type="button" class="btn btn-primary" id="int-recv-go-overview">返回概览</button></div></section>';
+      h += '</ul></div><div class="int-done-foot"><p class="int-done-note">' + ctx.icon('shield', 15) + '<span>回复接收已生效。后续可随时在「已有配置管理」中查看状态或撤销专用凭证。</span></p></div></section>';
       return h;
     }
     function bindRecvDone() {

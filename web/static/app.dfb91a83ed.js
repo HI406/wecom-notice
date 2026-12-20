@@ -245,9 +245,9 @@
         });
       });
     }
-    function pageHead(title, sub, helpId) {
+    function pageHead(title, sub, extraActions) {
       return '<div class="int-page-head"><div><h1 id="int-title" tabindex="-1">' + esc(title) + '</h1>' + (sub ? '<p class="int-lead">' + esc(sub) + '</p>' : '') + '</div>' +
-        '<div class="page-actions"><button type="button" class="btn btn-quiet btn-sm" id="int-open-manager">已有配置管理</button></div></div>';
+        '<div class="page-actions">' + (extraActions || '') + '<button type="button" class="btn btn-quiet btn-sm" id="int-open-manager">已有配置管理</button></div></div>';
     }
     function progress(labels, current) {
       var html = '<ol class="int-progress" aria-label="配置进度">';
@@ -470,12 +470,17 @@
     }
     function renderPushDone() {
       var p = s.push, bot = currentPushBot();
-      var h = pageHead('通知发送已确认收到', '最后一步，以你和手机实际收到为准。');
-      h += '<section class="card int-done"><div class="int-done-mark" aria-hidden="true">✓</div><h2 id="int-done-title" tabindex="-1">发送通知已经配通</h2><p class="int-lead">发往第 1 步所选配置' + esc(botConfigLabel(bot)) + '的通知已通过两次真实验证。</p><ul class="int-done-list"><li><span>平台自测</span><strong>你已在微信确认收到</strong></li><li><span>你的程序测试</span><strong>服务端收到请求，微信确认收到</strong></li></ul>';
-      if (p.secret) h += '<div class="int-actions int-actions-wrap"><button type="button" class="btn btn-soft" data-int-copy="' + esc(C.buildPushConfig(bot.send_url, p.secret, p.message).text) + '" data-idle-label="复制已通过验证的配置">复制已通过验证的配置</button></div>';
-      h += '<div class="int-actions int-actions-wrap">' + (s.intent === 'both' ? '<button type="button" class="btn btn-primary btn-lg" id="int-go-receive">下一步：配置接收回复</button><span class="int-spacer"></span>' : '<span class="int-spacer"></span>') + '<button type="button" class="btn btn-ghost" id="int-push-again">再配一个通知</button></div>';
-      if (s.intent !== 'both') h += '<p class="int-muted int-small int-center">你只需要发送通知，配置到这里就完成了，不需要设置 Webhook 或读取凭证。</p>';
-      h += '</section>'; return h;
+      var actions = (s.intent === 'both' ? '<button type="button" class="btn btn-primary btn-sm" id="int-go-receive">下一步：配置接收回复</button>' : '') +
+        '<button type="button" class="btn btn-ghost btn-sm" id="int-push-again">再配一个通知</button>';
+      var h = pageHead('通知发送已确认收到', '最后一步，以你和手机实际收到为准。', actions);
+      h += '<section class="card int-done int-done-wide">' +
+        '<div class="int-done-hero"><div class="int-done-mark" aria-hidden="true">✓</div><div><div class="int-done-eyebrow">配置完成</div><h2 id="int-done-title" tabindex="-1">发送通知已经配通</h2><p class="int-lead">发往第 1 步所选配置' + esc(botConfigLabel(bot)) + '的通知已通过两次真实验证。</p></div></div>' +
+        '<div class="int-done-panel"><div class="int-done-panel-head"><span>平台自测</span><span class="badge ok">全部通过</span></div><ul class="int-done-list"><li><span>平台自测</span><strong>你已在微信确认收到</strong></li><li><span>你的程序测试</span><strong>服务端收到请求，微信确认收到</strong></li></ul></div>' +
+        '<div class="int-done-foot">' +
+        (p.secret ? '<button type="button" class="btn btn-soft" data-int-copy="' + esc(C.buildPushConfig(bot.send_url, p.secret, p.message).text) + '" data-idle-label="复制已通过验证的配置">' + ctx.icon('copy', 15) + '<span>复制已通过验证的配置</span></button>' : '') +
+        '<p class="int-done-note">' + ctx.icon('shield', 15) + '<span>' + (s.intent === 'both' ? '通知发送链路已准备就绪，接下来配置微信回复的接收方式。' : '你只需要发送通知，配置到这里就完成了，不需要设置 Webhook 或读取凭证。') + '</span></p>' +
+        '</div></section>';
+      return h;
     }
 
     function bindScreen() {
@@ -820,11 +825,15 @@
 
     function renderRecvDone() {
       var c = s.recv.completed || {}, b = botById(c.botId);
-      var h = pageHead('接收回复已配通', '平台和微信两端都已经过真实验证。');
-      h += '<section class="card int-done"><div class="int-done-mark" aria-hidden="true">✓</div><h2 id="int-done-title" tabindex="-1">接收回复已经配置完成</h2><p class="int-lead">配置' + esc(botConfigLabel(b)) + '的回复接收已验证。</p><ul class="int-done-list">';
+      var actions = '<button type="button" class="btn btn-primary btn-sm" id="int-recv-go-overview">返回概览</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" id="int-recv-again">再配置一种接收方式</button>';
+      var h = pageHead('接收回复已配通', '平台和微信两端都已经过真实验证。', actions);
+      h += '<section class="card int-done int-done-wide">' +
+        '<div class="int-done-hero"><div class="int-done-mark" aria-hidden="true">✓</div><div><div class="int-done-eyebrow">配置完成</div><h2 id="int-done-title" tabindex="-1">接收回复已经配置完成</h2><p class="int-lead">配置' + esc(botConfigLabel(b)) + '的回复接收已验证。</p></div></div>' +
+        '<div class="int-done-panel"><div class="int-done-panel-head"><span>平台自测</span><span class="badge ok">全部通过</span></div><ul class="int-done-list">';
       if (c.method === 'webhook') h += '<li><span>签名与平台测试</span><strong>你的服务已收到并返回成功</strong></li><li><span>微信真实回复</span><strong>平台已收到，并成功推送到你的地址</strong></li>';
       else h += '<li><span>只读凭证权限</span><strong>仅能读取当前应用收到的回复</strong></li><li><span>微信真实回复</span><strong>已用这条凭证通过 API 拉到</strong></li>';
-      h += '</ul><div class="int-actions int-actions-wrap"><button type="button" class="btn btn-ghost" id="int-recv-again">再配置一种接收方式</button><span class="int-spacer"></span><button type="button" class="btn btn-primary" id="int-recv-go-overview">返回概览</button></div></section>';
+      h += '</ul></div><div class="int-done-foot"><p class="int-done-note">' + ctx.icon('shield', 15) + '<span>回复接收已生效。后续可随时在「已有配置管理」中查看状态或撤销专用凭证。</span></p></div></section>';
       return h;
     }
     function bindRecvDone() {
@@ -2061,7 +2070,18 @@
     external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/>',
     lock: '<rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
     palette: '<path d="M12 3a9 9 0 1 0 0 18h1.4a2.1 2.1 0 0 0 1.6-3.5 1.9 1.9 0 0 1 1.4-3.2H19a2 2 0 0 0 2-2A9.4 9.4 0 0 0 12 3z"/><circle cx="8" cy="11" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="7.8" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.8" cy="10.2" r="1.2" fill="currentColor" stroke="none"/>',
-    install: '<path d="M12 3v12"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M5 20h14"/>'
+    install: '<path d="M12 3v12"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M5 20h14"/>',
+    hash: '<path d="M9 3 7 21M17 3l-2 18M4 9h16M3 15h16"/>',
+    tag: '<path d="M3 12.5V4h8.5L21 13.5 13.5 21z"/><circle cx="7.5" cy="8" r="1.2" fill="currentColor" stroke="none"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.7 2.5 4 5.5 4 9s-1.3 6.5-4 9c-2.7-2.5-4-5.5-4-9s1.3-6.5 4-9z"/>',
+    monitor: '<rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M8 20h8M12 16v4"/>',
+    activity: '<path d="M3 12h4l2.2-6 4.2 12 2.4-6h5.2"/>',
+    image: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 20"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1 1"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2A5 5 0 0 0 12 20.1l1-1"/>',
+    text: '<path d="M5 6h14M5 11h14M5 16h9"/>',
+    markdown: '<path d="M8 8 4 12l4 4M16 8l4 4-4 4M13.5 5l-3 14"/>',
+    bot: '<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4M8.5 12.5v.3M15.5 12.5v.3M9 16.5h6"/>',
+    github: '<path fill="currentColor" stroke="none" d="M12 .8A11.2 11.2 0 0 0 8.46 22.6c.56.1.77-.24.77-.54v-2.1c-3.12.68-3.78-1.32-3.78-1.32-.51-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.69.08-.69 1.13.08 1.72 1.16 1.72 1.16 1 .1 1.54-.72 1.54-.72.97-1.65 2.55-1.18 3.17-.9.1-.7.39-1.18.71-1.45-2.49-.28-5.1-1.24-5.1-5.54 0-1.22.44-2.22 1.16-3-.12-.28-.5-1.42.11-2.96 0 0 .94-.3 3.08 1.15a10.7 10.7 0 0 1 5.6 0c2.14-1.45 3.08-1.15 3.08-1.15.61 1.54.23 2.68.11 2.96.72.78 1.16 1.78 1.16 3 0 4.31-2.62 5.26-5.11 5.54.4.35.76 1.03.76 2.08v3.08c0 .3.2.65.78.54A11.2 11.2 0 0 0 12 .8z"/>'
   };
 
   function icon(name, size) {
@@ -2503,56 +2523,73 @@
   function showMessageDetail(m) {
     var content = m.content || '';
     if (m.msg_type === 'image' && !content && m.media_id) content = '[图片] media_id: ' + m.media_id;
-    var rows = [
-      ['编号', '#' + m.id],
-      ['方向', m.direction === 'in' ? '收到（来自微信/企业微信）' : '发出（推送到微信）'],
-      ['时间', fmtTime(m.created_at)],
-      ['机器人', (m.bot_name || '—') + (m.bot_route ? '（/' + m.bot_route + '）' : '')],
-      ['类型', m.msg_type || '—'],
-      ['对方', m.sender || '—'],
-      ['来源', sourceLabel(m.source) + (m.source ? '（' + m.source + '）' : '')],
-      ['状态', m.status || '—']
+    var baseRows = [
+      { label: '编号', value: '#' + m.id, icon: 'hash', mono: true },
+      { label: '方向', value: m.direction === 'in' ? '收到（来自微信/企业微信）' : '发出（推送到微信）', icon: m.direction === 'in' ? 'inbox' : 'send' },
+      { label: '时间', value: fmtTime(m.created_at), icon: 'clock' },
+      { label: '机器人', value: (m.bot_name || '—') + (m.bot_route ? '（/' + m.bot_route + '）' : ''), icon: 'bot' },
+      { label: '消息类型', value: m.msg_type || '—', icon: 'tag' },
+      { label: '对方', value: m.sender || '—', icon: 'users' },
+      { label: '发送状态', value: m.status || '—', icon: 'activity' }
     ];
-    if (m.source_label) rows.push(['来源说明', m.source_label]);
-    if (m.source_ip) rows.push(['来源 IP', m.source_ip]);
-    if (m.source_user_agent) rows.push(['客户端 UA', m.source_user_agent]);
-    if (m.error) rows.push(['错误', m.error]);
-    if (m.media_id) rows.push(['媒体 ID', m.media_id]);
+    var sourceRows = [
+      { label: '来源', value: sourceLabel(m.source) + (m.source ? '（' + m.source + '）' : ''), icon: 'globe' }
+    ];
+    if (m.source_label) sourceRows.push({ label: '来源说明', value: m.source_label, icon: 'info' });
+    if (m.source_ip) sourceRows.push({ label: '来源 IP', value: m.source_ip, icon: 'globe', mono: true });
+    if (m.source_user_agent) sourceRows.push({ label: '客户端 UA', value: m.source_user_agent, icon: 'monitor' });
+    if (m.direction === 'in') {
+      var dtext = m.delivery_status === 'success' ? '已转发' : m.delivery_status === 'failed' ? '转发失败' : m.delivery_status === 'pending' ? '转发中' : '未配置或未转发';
+      sourceRows.push({ label: '转发状态', value: dtext + (m.delivery_attempts ? '（共尝试 ' + m.delivery_attempts + ' 次）' : ''), icon: 'activity' });
+      if (m.delivery_error) sourceRows.push({ label: '转发错误', value: m.delivery_error, icon: 'warning', danger: true });
+    }
+    if (m.error) sourceRows.push({ label: '错误', value: m.error, icon: 'warning', danger: true });
+    var extraRows = [];
+    if (m.media_id) extraRows.push({ label: '媒体 ID', value: m.media_id, icon: 'image', mono: true });
     if (m.msg_type === 'textcard' && m.extra) {
       try {
         var cardExtra = JSON.parse(m.extra);
-        if (cardExtra.description) rows.push(['卡片描述', cardExtra.description]);
-        if (cardExtra.url) rows.push(['跳转链接', cardExtra.url]);
+        if (cardExtra.description) extraRows.push({ label: '卡片描述', value: cardExtra.description, icon: 'text' });
+        if (cardExtra.url) extraRows.push({ label: '跳转链接', value: cardExtra.url, icon: 'link', mono: true });
       } catch (e) {}
     }
-    if (m.direction === 'in') {
-      var dtext = m.delivery_status === 'success' ? '已转发' : m.delivery_status === 'failed' ? '转发失败' : m.delivery_status === 'pending' ? '转发中' : '未配置或未转发';
-      rows.push(['转发状态', dtext + (m.delivery_attempts ? '（共尝试 ' + m.delivery_attempts + ' 次）' : '')]);
-      if (m.delivery_error) rows.push(['转发错误', m.delivery_error]);
+    function renderKvRows(rows) {
+      return '<div class="msg-kv-list">' + rows.map(function (r) {
+        return '<div class="msg-kv-row' + (r.danger ? ' is-danger' : '') + '"><span class="msg-kv-icon">' + icon(r.icon, 16) + '</span>' +
+          '<div class="msg-kv-body"><span class="msg-kv-label">' + esc(r.label) + '</span><div class="msg-kv-value' + (r.mono ? ' mono' : '') + '">' + esc(r.value) + '</div></div></div>';
+      }).join('') + '</div>';
     }
     var previewHTML = '';
     if (m.media_expired) {
-      previewHTML = '<div class="mt-16"><div class="callout">' + icon('info', 16) + '<div>媒体文件已按保留期清理，消息文本记录仍然保留。</div></div></div>';
+      previewHTML = '<div class="mt-12"><div class="callout">' + icon('info', 16) + '<div>媒体文件已按保留期清理，消息文本记录仍然保留。</div></div></div>';
     } else if (m.has_media && m.msg_type === 'image') {
-      previewHTML = '<div class="mt-16"><div class="field-label" style="margin-bottom:6px">图片预览</div>' +
+      previewHTML = '<div class="mt-12"><div class="msg-inline-label">' + icon('image', 14) + '<span>图片预览</span></div>' +
         '<div class="media-preview"><img src="/api/admin/messages/' + m.id + '/media" alt="图片预览"></div></div>';
     } else if (m.has_media && (m.msg_type === 'video' || m.msg_type === 'shortvideo')) {
-      previewHTML = '<div class="mt-16"><div class="field-label" style="margin-bottom:6px">视频预览</div>' +
-        '<video controls preload="metadata" playsinline poster="/api/admin/messages/' + m.id + '/thumb" src="/api/admin/messages/' + m.id + '/media" style="max-width:100%;max-height:320px;border-radius:10px;border:1px solid var(--line);display:block"></video></div>';
+      previewHTML = '<div class="mt-12"><div class="msg-inline-label">' + icon('image', 14) + '<span>视频预览</span></div>' +
+        '<video controls preload="metadata" playsinline poster="/api/admin/messages/' + m.id + '/thumb" src="/api/admin/messages/' + m.id + '/media" style="max-width:100%;max-height:320px;border-radius:12px;border:1px solid var(--line);display:block"></video></div>';
     } else if (m.has_media && m.msg_type === 'voice') {
-      previewHTML = '<div class="mt-16"><div class="field-label" style="margin-bottom:6px">语音播放</div>' +
+      previewHTML = '<div class="mt-12"><div class="msg-inline-label">' + icon('activity', 14) + '<span>语音播放</span></div>' +
         '<audio controls preload="none" src="/api/admin/messages/' + m.id + '/media" style="width:100%;max-width:420px"></audio></div>';
     } else if (m.has_media && m.msg_type === 'file') {
-      previewHTML = '<div class="mt-16"><div class="field-label" style="margin-bottom:6px">文件下载</div>' +
+      previewHTML = '<div class="mt-12"><div class="msg-inline-label">' + icon('link', 14) + '<span>文件下载</span></div>' +
         '<a class="btn btn-soft btn-sm" href="/api/admin/messages/' + m.id + '/media">' + icon('external', 14) + '下载 ' + esc(m.content || '文件') + '</a></div>';
     }
-    var html = '<div class="detail-grid">' + rows.map(function (r) {
-      return '<div class="detail-label">' + esc(r[0]) + '</div><div class="detail-value">' + esc(r[1]) + '</div>';
-    }).join('') + '</div>' + previewHTML +
-      '<div id="detail-thread"></div>' +
-      '<div class="mt-16"><div class="field-label mb-0" style="margin-bottom:6px">消息内容</div>' +
-      '<div class="secret-box" style="margin:0"><div class="secret-value pre-wrap" style="font-family:var(--font);font-size:13px">' + esc(content || '（空）') + '</div></div></div>' +
-      (m.extra ? '<div class="mt-12"><div class="field-label" style="margin-bottom:6px">附加信息</div><div class="secret-box" style="margin:0"><div class="secret-value pre-wrap">' + esc(m.extra) + '</div></div></div>' : '');
+    var heroTitle = m.direction === 'in'
+      ? '收到来自 ' + (m.sender || '未知发送方') + ' 的消息'
+      : '发送给 ' + (m.sender || '默认接收对象') + ' 的消息';
+    var html = '<div class="msg-detail-hero ' + (m.direction === 'in' ? 'is-in' : 'is-out') + '">' +
+      '<span class="msg-detail-hero-icon">' + icon(m.direction === 'in' ? 'inbox' : 'send', 22) + '</span>' +
+      '<div class="msg-detail-hero-main"><div class="msg-detail-hero-badges">' + directionBadge(m.direction) + deliveryBadge(m) +
+      '<span class="msg-detail-id mono">#' + m.id + '</span></div>' +
+      '<div class="msg-detail-hero-title">' + esc(heroTitle) + '</div>' +
+      '<div class="msg-detail-hero-meta">' + icon('clock', 14) + '<span>' + esc(fmtTime(m.created_at)) + '</span><span class="dot">·</span>' + icon('bot', 14) + '<span>' + esc(m.bot_name || m.bot_route || '—') + '</span></div></div></div>' +
+      '<section class="msg-detail-section"><div class="msg-section-title">' + icon('chat', 16) + '<span>消息内容</span></div>' +
+      '<div class="msg-content-box">' + esc(content || '（空）') + '</div>' + previewHTML + '<div id="detail-thread"></div></section>' +
+      '<section class="msg-detail-section"><div class="msg-section-title">' + icon('info', 16) + '<span>基本信息</span></div>' + renderKvRows(baseRows) + '</section>' +
+      '<section class="msg-detail-section"><div class="msg-section-title">' + icon('shield', 16) + '<span>来源与投递</span></div>' + renderKvRows(sourceRows) + '</section>' +
+      (extraRows.length ? '<section class="msg-detail-section"><div class="msg-section-title">' + icon('tag', 16) + '<span>附加信息</span></div>' + renderKvRows(extraRows) + '</section>' : '') +
+      (m.extra && !(m.msg_type === 'textcard') ? '<section class="msg-detail-section"><div class="msg-section-title">' + icon('text', 16) + '<span>原始附加数据</span></div><div class="msg-raw-box">' + esc(m.extra) + '</div></section>' : '');
     var footer = '<button class="btn btn-ghost" type="button" data-modal-close>关闭</button>';
     if (state.user.role === 'admin' && m.direction === 'in' && m.delivery_id && m.delivery_status === 'failed') {
       footer += '<button class="btn btn-primary" type="button" id="detail-retry-btn">重新转发</button>';
@@ -2567,8 +2604,8 @@
       if (detail.reply_to_message) related.push({ label: '回复的原消息（#' + detail.reply_to_message.id + '）', msg: detail.reply_to_message });
       if (related.length === 0) { threadBox.remove(); return; }
       threadBox.innerHTML = related.map(function (item) {
-        return '<div class="mt-12"><div class="field-label" style="margin-bottom:6px">' + esc(item.label) + ' · ' + esc(fmtTime(item.msg.created_at)) + '</div>' +
-          '<div class="secret-box" style="margin:0"><div class="secret-value pre-wrap" style="font-family:var(--font);font-size:13px">' + esc(item.msg.content || '（空）') + '</div></div></div>';
+        return '<div class="mt-12"><div class="msg-inline-label">' + icon('link', 14) + '<span>' + esc(item.label) + ' · ' + esc(fmtTime(item.msg.created_at)) + '</span></div>' +
+          '<div class="msg-content-box">' + esc(item.msg.content || '（空）') + '</div></div>';
       }).join('');
     }).catch(function () {});
     var retryBtn = document.getElementById('detail-retry-btn');
@@ -3724,14 +3761,29 @@
           return '<option value="' + b.id + '"' + (b.id === botId ? ' selected' : '') + '>' + esc(b.name) + '（/' + esc(b.route_suffix) + '）' + (b.enabled ? '' : ' · 已停用') + '</option>';
         }).join('') + '</select></div>';
     }
+    var sendTypes = [
+      { type: 'text', icon: 'text', title: '文本 TXT', desc: '纯文本消息，支持换行排版，含验证码时可自动重排。', hint: '适合大多数通知场景，最多 2048 字节；含验证码的消息会自动提取并以纯文本重排。' },
+      { type: 'markdown', icon: 'markdown', title: 'Markdown', desc: '支持标题、加粗、引用、链接等企业微信 Markdown。', hint: '企业微信客户端支持 Markdown，但微信端不显示 Markdown（会提示格式不支持），建议优先使用纯文本。' },
+      { type: 'image', icon: 'image', title: '图片', desc: '上传 JPEG / PNG，或填写可访问的图片 URL。', hint: '图片会先上传为临时素材再发送；远程 URL 会做内网地址拦截，且只允许 JPEG / PNG。' },
+      { type: 'textcard', icon: 'link', title: '链接卡片', desc: '包含标题、摘要、跳转链接和按钮文字。', hint: '卡片会展示标题、描述和跳转按钮；按钮文字最多 4 个字，默认「详情」。' }
+    ];
+    var sendTypeOptions = sendTypes.map(function (t) {
+      return '<button type="button" class="send-type-option' + (t.type === 'text' ? ' active' : '') + '" data-type="' + t.type + '" aria-pressed="' + (t.type === 'text' ? 'true' : 'false') + '">' +
+        '<span class="send-type-icon">' + icon(t.icon, 18) + '</span>' +
+        '<span class="send-type-copy"><strong>' + t.title + '</strong><small>' + t.desc + '</small></span>' +
+        '<span class="send-type-check">' + icon('check', 12) + '</span></button>';
+    }).join('');
     view.innerHTML =
       '<div class="send-layout">' +
+      '<div class="send-side">' +
       '<div class="page-head send-page-head"><div><h1>发送消息</h1><p>在这里手动发一条消息到微信，验证链路是否正常；发送记录会保存在「消息记录」。</p></div></div>' +
+      '<div class="card send-type-card"><div class="card-head"><div><h3 class="card-title">选择消息类型</h3><p class="card-sub">先选类型，右侧会自动切换为对应的填写表单。</p></div></div>' +
+      '<div class="send-type-list" id="send-type-list" role="group" aria-label="消息类型">' + sendTypeOptions + '</div>' +
+      '<p class="hint send-type-hint" id="send-type-hint">' + sendTypes[0].hint + '</p></div>' +
+      '</div>' +
       '<div class="card send-card">' +
       '<div class="card-head"><div><h3 class="card-title">发一条消息</h3><p class="card-sub">' + (isAdmin ? '默认发往：' + esc(defaultTo) + '，也可以在下面临时指定接收人。' : '消息会通过机器人发到你的微信。') + '</p></div></div>' +
       botSelect +
-      '<div class="field"><span class="field-label">消息类型</span><div class="segmented" id="send-type-seg"><button type="button" class="active" data-type="text">文本</button><button type="button" data-type="markdown">Markdown</button><button type="button" data-type="image">图片</button><button type="button" data-type="textcard">链接卡片</button></div>' +
-      '<p class="hint">提示：企业微信客户端支持 Markdown，但推送到微信端时微信不支持显示 Markdown（会提示消息格式不支持），建议使用纯文本并用换行、空行排版。含验证码的消息会自动提取验证码并以纯文本重排（可在「机器人 → 编辑」中关闭）。</p></div>' +
       '<div id="send-text-panel"><div class="field"><label for="send-msg">消息内容</label><textarea class="textarea" id="send-msg" placeholder="输入要推送到微信的内容…" maxlength="4096"></textarea><p class="hint" id="send-len-hint">0 个字符（文本最多 2048 字节，Markdown 最多 4096 字节）</p></div></div>' +
       '<div id="send-image-panel" style="display:none">' +
       '<div class="field"><label for="send-image-file">上传图片（JPEG / PNG，最大 2MB）</label><input class="input" type="file" id="send-image-file" accept="image/jpeg,image/png"></div>' +
@@ -3766,12 +3818,15 @@
     }
     var msgType = 'text';
     var selectedImageData = '';
-    var seg = document.getElementById('send-type-seg');
+    var typeList = document.getElementById('send-type-list');
+    var typeHintEl = document.getElementById('send-type-hint');
     var msgEl = document.getElementById('send-msg');
     var hint = document.getElementById('send-len-hint');
     var textPanel = document.getElementById('send-text-panel');
     var imagePanel = document.getElementById('send-image-panel');
     var cardPanel = document.getElementById('send-textcard-panel');
+    var sendTypeMeta = {};
+    sendTypes.forEach(function (t) { sendTypeMeta[t.type] = t; });
     function updatePanels() {
       textPanel.style.display = (msgType === 'text' || msgType === 'markdown') ? '' : 'none';
       imagePanel.style.display = msgType === 'image' ? '' : 'none';
@@ -3783,13 +3838,25 @@
       hint.textContent = msgEl.value.length + ' 个字符 / ' + bytes + ' 字节（上限 ' + limit + ' 字节）';
       hint.style.color = bytes > limit ? 'var(--danger)' : '';
     }
-    seg.querySelectorAll('button').forEach(function (b) {
+    function applyMsgType(type, scrollToForm) {
+      msgType = type;
+      typeList.querySelectorAll('.send-type-option').forEach(function (x) {
+        var active = x.getAttribute('data-type') === type;
+        x.classList.toggle('active', active);
+        x.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      msgEl.placeholder = msgType === 'markdown' ? '支持 **加粗**、> 引用、[链接](url) 等企业微信 Markdown 语法…' : '输入要推送到微信的内容…';
+      if (typeHintEl && sendTypeMeta[type]) typeHintEl.textContent = sendTypeMeta[type].hint;
+      updatePanels();
+      updateLen();
+      if (scrollToForm && window.matchMedia('(max-width: 1100px)').matches) {
+        var card = view.querySelector('.send-card');
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+    typeList.querySelectorAll('.send-type-option').forEach(function (b) {
       b.addEventListener('click', function () {
-        msgType = b.getAttribute('data-type');
-        seg.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x === b); });
-        msgEl.placeholder = msgType === 'markdown' ? '支持 **加粗**、> 引用、[链接](url) 等企业微信 Markdown 语法…' : '输入要推送到微信的内容…';
-        updatePanels();
-        updateLen();
+        applyMsgType(b.getAttribute('data-type'), true);
       });
     });
     var imageFileEl = document.getElementById('send-image-file');
@@ -4551,12 +4618,23 @@
       return '<label class="switch"><input type="checkbox" data-sched-weekday value="' + d + '"' + checked + '><span class="switch-track"></span><span>周' + SCHEDULE_WEEKDAY_LABELS[d - 1] + '</span></label>';
     }).join('');
     var runAtValue = r.schedule_type === 'once' ? toZoneInputValue(r.run_at, r.timezone || 'Asia/Shanghai') : '';
+    var stepDefs = [['1', '基本信息'], ['2', '调度规则'], ['3', '消息内容'], ['4', '确认']];
+    var progressHtml = stepDefs.map(function (st, i) {
+      return '<li class="int-progress-step' + (i === 0 ? ' is-current' : '') + '" data-sched-pstep="' + st[0] + '"><span><b class="int-progress-num">' + st[0] + '</b><span class="int-progress-label">' + st[1] + '</span></span></li>';
+    }).join('');
     openModal({
       title: isEdit ? '编辑定时计划 · ' + r.name : '新建定时计划',
       wide: true,
       bodyHtml:
+        '<div class="sched-wizard">' +
+        '<ol class="int-progress sched-progress" aria-label="定时计划配置步骤">' + progressHtml + '</ol>' +
+        '<section class="sched-step" data-sched-step="1">' +
+        '<div class="sched-step-head"><span class="sched-step-kicker">第 1 步 / 共 4 步</span><h3>基本信息</h3><p>选择由哪个机器人发送，并给计划起一个好认的名字。</p></div>' +
         '<div class="form-grid"><div class="field"><label for="sched-bot">发送机器人</label><select class="select" id="sched-bot">' + botOptions + '</select></div>' +
         '<div class="field"><label for="sched-name">计划名称</label><input class="input" id="sched-name" maxlength="60" placeholder="例如：每日早报" value="' + esc(r.name || '') + '"></div></div>' +
+        '</section>' +
+        '<section class="sched-step" data-sched-step="2" hidden>' +
+        '<div class="sched-step-head"><span class="sched-step-kicker">第 2 步 / 共 4 步</span><h3>调度规则</h3><p>设置什么时候发送，并在下方确认未来几次执行时间。</p></div>' +
         '<div class="form-grid"><div class="field"><label for="sched-type">调度类型</label><select class="select" id="sched-type">' +
         '<option value="once">一次性（指定时间发送一次）</option>' +
         '<option value="daily">每天（每天固定时间）</option>' +
@@ -4568,24 +4646,37 @@
         '<div id="sched-weekly-wrap" class="field"><label>选择星期（可多选）</label><div class="form-actions">' + weekdayChecks + '</div></div></div>' +
         '<div id="sched-cron-panel"><div class="field"><label for="sched-cron-expr">Cron 表达式（5 段：分 时 日 月 周）</label><input class="input mono" id="sched-cron-expr" placeholder="0 8 * * 1-5" value="' + esc(r.cron_expr || '') + '">' +
         '<p class="hint">支持 *、数字、列表（1,3,5）、范围（1-5）与步长（*/15）；星期 0 和 7 都表示周日。</p></div></div>' +
-        '<div class="card" style="box-shadow:none;margin-bottom:16px"><div class="card-head"><div><h3 class="card-title">下次执行预览</h3><p class="card-sub">按当前填写的调度配置计算，最多显示未来 5 次（不保存计划）。</p></div>' +
-        '<button class="btn btn-soft btn-sm" type="button" id="sched-preview-btn">' + icon('refresh', 14) + '刷新预览</button></div><div id="sched-preview-result" class="small muted">保存前可先点击右上角「刷新预览」确认时间是否正确。</div></div>' +
-        '<div class="form-grid"><div class="field"><label for="sched-msg-type">消息类型</label><select class="select" id="sched-msg-type">' +
-        '<option value="text">文本</option><option value="markdown">Markdown</option><option value="textcard">链接卡片</option></select>' +
-        '<p class="hint" id="sched-markdown-hint" style="display:none">微信端不支持显示 Markdown（会提示消息格式不支持），建议优先使用纯文本并用换行、空行排版。</p></div>' +
-        '<div class="field"><label>选项</label><div class="form-actions"><label class="switch"><input type="checkbox" id="sched-enabled"' + (r.enabled ? ' checked' : '') + '><span class="switch-track"></span><span>启用计划</span></label></div></div></div>' +
-        '<div id="sched-text-panel"><div class="field"><label for="sched-content">消息内容</label><textarea class="textarea" id="sched-content" rows="4" placeholder="定时发送给微信的消息内容">' + esc(p.content || '') + '</textarea></div></div>' +
+        '<div class="sched-preview-box"><div class="sched-preview-head"><div><strong>下次执行预览</strong><p class="hint">按当前填写的调度配置计算，最多显示未来 5 次（不保存计划）。</p></div>' +
+        '<button class="btn btn-soft btn-sm" type="button" id="sched-preview-btn">' + icon('refresh', 14) + '刷新预览</button></div><div id="sched-preview-result" class="small muted">填写完成后会自动计算执行时间，也可以点击「刷新预览」。</div></div>' +
+        '</section>' +
+        '<section class="sched-step" data-sched-step="3" hidden>' +
+        '<div class="sched-step-head"><span class="sched-step-kicker">第 3 步 / 共 4 步</span><h3>消息内容</h3><p>选择消息类型并填写要定时发送到微信的内容。</p></div>' +
+        '<div class="field" style="max-width:260px"><label for="sched-msg-type">消息类型</label><select class="select" id="sched-msg-type">' +
+        '<option value="text">文本</option><option value="markdown">Markdown</option><option value="textcard">链接卡片</option></select></div>' +
+        '<p class="hint" id="sched-markdown-hint" style="display:none">微信端不支持显示 Markdown（会提示消息格式不支持），建议优先使用纯文本并用换行、空行排版。</p>' +
+        '<div id="sched-text-panel"><div class="field"><label for="sched-content">消息内容</label><textarea class="textarea" id="sched-content" rows="5" placeholder="定时发送给微信的消息内容">' + esc(p.content || '') + '</textarea></div></div>' +
         '<div id="sched-card-panel" style="display:none">' +
         '<div class="form-grid"><div class="field"><label for="sched-card-title">卡片标题</label><input class="input" id="sched-card-title" maxlength="128" value="' + esc(p.title || '') + '"></div>' +
         '<div class="field"><label for="sched-card-url">跳转链接</label><input class="input mono" id="sched-card-url" maxlength="2048" placeholder="https://example.com/detail" value="' + esc(p.url || '') + '"></div></div>' +
         '<div class="field"><label for="sched-card-desc">卡片描述</label><textarea class="textarea" id="sched-card-desc" rows="2" maxlength="512">' + esc(p.description || '') + '</textarea></div>' +
         '<div class="field" style="max-width:220px"><label for="sched-card-btn">按钮文字（最多 4 字，默认「详情」）</label><input class="input" id="sched-card-btn" maxlength="4" value="' + esc(p.btn_txt || '') + '"></div></div>' +
+        '</section>' +
+        '<section class="sched-step" data-sched-step="4" hidden>' +
+        '<div class="sched-step-head"><span class="sched-step-kicker">第 4 步 / 共 4 步</span><h3>接收对象与确认</h3><p>可选填指定接收人；留空则按机器人默认接收对象发送。</p></div>' +
         '<div class="form-grid"><div class="field"><label for="sched-touser">指定接收成员（touser，可选）</label><input class="input mono" id="sched-touser" placeholder="留空使用机器人默认接收对象" value="' + esc(p.touser || '') + '"></div>' +
         '<div class="field"><label for="sched-toparty">指定部门（toparty，可选）</label><input class="input mono" id="sched-toparty" placeholder="多个用 | 分隔" value="' + esc(p.toparty || '') + '"></div></div>' +
         '<div class="field" style="max-width:320px"><label for="sched-totag">指定标签（totag，可选）</label><input class="input mono" id="sched-totag" placeholder="多个用 | 分隔" value="' + esc(p.totag || '') + '"></div>' +
-        '<div class="form-error" id="sched-modal-error" role="alert"><span id="sched-modal-error-text"></span></div>',
-      footerHtml: '<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="button" id="sched-modal-submit">' + (isEdit ? '保存修改' : '创建计划') + '</button>'
+        '<label class="switch sched-enable-row"><input type="checkbox" id="sched-enabled"' + (r.enabled ? ' checked' : '') + '><span class="switch-track"></span><span>创建后立即启用计划</span></label>' +
+        '<div class="sched-summary" id="sched-summary"></div>' +
+        '</section>' +
+        '<div class="form-error" id="sched-modal-error" role="alert"><span id="sched-modal-error-text"></span></div>' +
+        '</div>',
+      footerHtml: '<button class="btn btn-ghost" type="button" data-modal-close>取消</button>' +
+        '<button class="btn btn-ghost" type="button" id="sched-prev" hidden>' + icon('arrowLeft', 14) + '上一步</button>' +
+        '<button class="btn btn-primary" type="button" id="sched-next">下一步' + icon('arrowRight', 14) + '</button>' +
+        '<button class="btn btn-primary" type="button" id="sched-modal-submit" hidden>' + (isEdit ? '保存修改' : '创建计划') + '</button>'
     });
+
     var typeEl = document.getElementById('sched-type');
     var tzEl = document.getElementById('sched-tz');
     var msgTypeEl = document.getElementById('sched-msg-type');
@@ -4598,6 +4689,14 @@
     var textPanel = document.getElementById('sched-text-panel');
     var cardPanel = document.getElementById('sched-card-panel');
     var mdHint = document.getElementById('sched-markdown-hint');
+    var errBox = document.getElementById('sched-modal-error');
+    var errText = document.getElementById('sched-modal-error-text');
+    var prevBtn = document.getElementById('sched-prev');
+    var nextBtn = document.getElementById('sched-next');
+    var submitBtn = document.getElementById('sched-modal-submit');
+    var stepNo = 1;
+    var previewLoaded = false;
+
     function updateVisibility() {
       var t = typeEl.value;
       oncePanel.style.display = t === 'once' ? '' : 'none';
@@ -4609,9 +4708,8 @@
       cardPanel.style.display = mt === 'textcard' ? '' : 'none';
       mdHint.style.display = mt === 'markdown' ? '' : 'none';
     }
-    typeEl.addEventListener('change', updateVisibility);
-    msgTypeEl.addEventListener('change', updateVisibility);
-    updateVisibility();
+    function clearError() { errBox.classList.remove('show'); errText.textContent = ''; }
+    function showError(msg) { errText.textContent = msg; errBox.classList.add('show'); }
 
     function collectSchedule(includeBot) {
       var t = typeEl.value;
@@ -4642,41 +4740,123 @@
       return payload;
     }
 
-    var previewBtn = document.getElementById('sched-preview-btn');
-    previewBtn.addEventListener('click', async function () {
-      previewBtn.disabled = true;
+    function scheduleSummaryText(body) {
+      if (body.schedule_type === 'once') return '一次性 · ' + (body.run_at ? body.run_at.replace('T', ' ') : '未设置时间');
+      if (body.schedule_type === 'daily') return '每天 ' + (body.time_of_day || '--:--');
+      if (body.schedule_type === 'weekly') {
+        var days = body.weekdays.map(function (d) { return '周' + SCHEDULE_WEEKDAY_LABELS[d - 1]; }).join('、');
+        return '每周 ' + (days || '未选择') + ' ' + (body.time_of_day || '--:--');
+      }
+      return 'Cron · ' + (body.cron_expr || '未填写');
+    }
+
+    function renderSummary() {
+      var body = collectSchedule(true);
+      var botSel = document.getElementById('sched-bot');
+      var botName = botSel && botSel.options[botSel.selectedIndex] ? botSel.options[botSel.selectedIndex].textContent : '—';
+      var receiver = [body.touser ? '成员 ' + body.touser : '', body.toparty ? '部门 ' + body.toparty : '', body.totag ? '标签 ' + body.totag : ''].filter(Boolean).join('；') || '机器人默认接收对象';
+      var typeLabel = body.msg_type === 'textcard' ? '链接卡片' : body.msg_type === 'markdown' ? 'Markdown' : '文本';
+      var items = [
+        ['bot', '发送机器人', botName],
+        ['clock', '执行时间', scheduleSummaryText(body) + '（' + body.timezone + '）'],
+        ['tag', '消息类型与内容', typeLabel + ' · ' + (body.msg_type === 'textcard' ? (body.title || '未填写标题') : (body.content.trim().slice(0, 28) || '未填写内容') + (body.content.trim().length > 28 ? '…' : ''))],
+        ['users', '接收对象', receiver],
+        ['activity', '计划状态', body.enabled ? '创建后立即启用' : '先保存为停用']
+      ];
+      document.getElementById('sched-summary').innerHTML = items.map(function (it) {
+        return '<div class="sched-summary-row"><span class="msg-kv-icon">' + icon(it[0], 16) + '</span><div class="msg-kv-body"><span class="msg-kv-label">' + it[1] + '</span><div class="msg-kv-value">' + esc(it[2]) + '</div></div></div>';
+      }).join('');
+    }
+
+    async function refreshPreview(silent) {
+      var btn = document.getElementById('sched-preview-btn');
+      var box = document.getElementById('sched-preview-result');
+      btn.disabled = true;
       try {
         var res = await api('/api/admin/schedules/preview', { method: 'POST', body: collectSchedule(false) });
-        var box = document.getElementById('sched-preview-result');
         var times = res.times || [];
+        previewLoaded = true;
         if (times.length === 0) {
           box.innerHTML = '当前配置没有可执行的未来时间。';
         } else {
-          box.innerHTML = '<div class="small muted">时区：' + esc(res.timezone) + '</div><ol style="margin:8px 0 0 18px">' + times.map(function (t) {
-            return '<li>' + esc(t.local) + '（' + esc(t.weekday) + '）</li>';
+          box.innerHTML = '<div class="small muted">时区：' + esc(res.timezone) + '</div><ol class="sched-preview-times">' + times.map(function (t) {
+            return '<li>' + esc(t.local) + '<span>' + esc(t.weekday) + '</span></li>';
           }).join('') + '</ol>';
         }
-      } catch (e) { toast(e.message, 'err'); }
-      finally { previewBtn.disabled = false; }
-    });
+      } catch (e) {
+        if (!silent) toast(e.message, 'err');
+        else box.textContent = '填写完整的调度信息后会自动计算执行时间。';
+      } finally { btn.disabled = false; }
+    }
 
-    document.getElementById('sched-modal-submit').addEventListener('click', async function () {
-      var btn = this;
-      var errBox = document.getElementById('sched-modal-error');
-      var errText = document.getElementById('sched-modal-error-text');
-      errBox.classList.remove('show');
+    function goStep(n) {
+      stepNo = Math.max(1, Math.min(4, n));
+      clearError();
+      document.querySelectorAll('[data-sched-step]').forEach(function (sec) {
+        sec.hidden = Number(sec.getAttribute('data-sched-step')) !== stepNo;
+      });
+      document.querySelectorAll('[data-sched-pstep]').forEach(function (li) {
+        var no = Number(li.getAttribute('data-sched-pstep'));
+        li.classList.toggle('is-current', no === stepNo);
+        li.classList.toggle('is-done', no < stepNo);
+      });
+      prevBtn.hidden = stepNo === 1;
+      nextBtn.hidden = stepNo === 4;
+      submitBtn.hidden = stepNo !== 4;
+      if (stepNo === 2 && !previewLoaded) refreshPreview(true);
+      if (stepNo === 4) renderSummary();
+      var body = document.querySelector('.modal-body');
+      if (body) body.scrollTop = 0;
+    }
+
+    function validateStep(n) {
       var body = collectSchedule(true);
-      var mt = body.msg_type;
-      if (mt === 'textcard') {
-        if (!body.title || !body.url) { errText.textContent = '链接卡片需要填写标题和跳转链接'; errBox.classList.add('show'); return; }
-        if (!/^https?:\/\//i.test(body.url)) { errText.textContent = '链接卡片的跳转链接必须以 http:// 或 https:// 开头'; errBox.classList.add('show'); return; }
-      } else if (!body.content.trim()) {
-        errText.textContent = '请填写消息内容'; errBox.classList.add('show'); return;
+      if (n === 1) {
+        if (!body.bot_id) return '请选择发送机器人';
+        if (!body.name) return '请填写计划名称';
       }
-      if (body.schedule_type === 'once' && !body.run_at) { errText.textContent = '请选择一次性计划的执行时间'; errBox.classList.add('show'); return; }
-      if (body.schedule_type === 'weekly' && body.weekdays.length === 0) { errText.textContent = '每周计划至少选择一天'; errBox.classList.add('show'); return; }
-      if (body.schedule_type === 'cron' && !body.cron_expr) { errText.textContent = '请填写 Cron 表达式'; errBox.classList.add('show'); return; }
-      btn.disabled = true;
+      if (n === 2) {
+        if (body.schedule_type === 'once' && !body.run_at) return '请选择一次性计划的执行时间';
+        if ((body.schedule_type === 'daily' || body.schedule_type === 'weekly') && !body.time_of_day) return '请填写执行时间';
+        if (body.schedule_type === 'weekly' && body.weekdays.length === 0) return '每周计划至少选择一天';
+        if (body.schedule_type === 'cron' && !body.cron_expr) return '请填写 Cron 表达式';
+      }
+      if (n === 3) {
+        if (body.msg_type === 'textcard') {
+          if (!body.title || !body.url) return '链接卡片需要填写标题和跳转链接';
+          if (!/^https?:\/\//i.test(body.url)) return '链接卡片的跳转链接必须以 http:// 或 https:// 开头';
+        } else if (!body.content.trim()) return '请填写消息内容';
+      }
+      return '';
+    }
+
+    typeEl.addEventListener('change', function () { updateVisibility(); if (stepNo === 2) refreshPreview(true); });
+    msgTypeEl.addEventListener('change', function () { updateVisibility(); if (stepNo === 3) clearError(); });
+    ['sched-run-at', 'sched-time-of-day', 'sched-cron-expr', 'sched-tz'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('change', function () { previewLoaded = false; if (stepNo === 2) refreshPreview(true); });
+    });
+    document.querySelectorAll('[data-sched-weekday]').forEach(function (cb) {
+      cb.addEventListener('change', function () { previewLoaded = false; if (stepNo === 2) refreshPreview(true); });
+    });
+    updateVisibility();
+
+    document.getElementById('sched-preview-btn').addEventListener('click', function () { refreshPreview(false); });
+    prevBtn.addEventListener('click', function () { goStep(stepNo - 1); });
+    nextBtn.addEventListener('click', function () {
+      var err = validateStep(stepNo);
+      if (err) { showError(err); return; }
+      goStep(stepNo + 1);
+    });
+    submitBtn.addEventListener('click', async function () {
+      for (var i = 1; i <= 3; i++) {
+        var stepErr = validateStep(i);
+        if (stepErr) { goStep(i); showError(stepErr); return; }
+      }
+      renderSummary();
+      clearError();
+      var body = collectSchedule(true);
+      submitBtn.disabled = true;
       try {
         if (isEdit) {
           await api('/api/admin/schedules/' + r.id, { method: 'PUT', body: body });
@@ -4688,11 +4868,11 @@
         closeModal();
         renderSchedulesPage();
       } catch (e) {
-        errText.textContent = e.message;
-        errBox.classList.add('show');
-        btn.disabled = false;
+        showError(e.message);
+        submitBtn.disabled = false;
       }
     });
+    goStep(1);
   }
 
   /* ---------------- 用户管理页 ---------------- */
@@ -5069,7 +5249,8 @@
       '<div class="card"><div class="card-head"><div><h3 class="card-title">关于</h3></div></div>' +
       '<div class="detail-grid"><div class="detail-label">版本</div><div class="detail-value mono">' + esc(cfg.version || '—') + '</div>' +
       '<div class="detail-label">当前站点</div><div class="detail-value mono">' + esc(cfg.base_url || '—') + '</div>' +
-      '<div class="detail-label">运行模式</div><div class="detail-value">' + (cfg.dev_mode ? '开发测试（DEV_MODE=1）' : '生产') + '</div></div></div>';
+      '<div class="detail-label">运行模式</div><div class="detail-value">' + (cfg.dev_mode ? '开发测试（DEV_MODE=1）' : '生产') + '</div>' +
+      '<div class="detail-label">开源仓库</div><div class="detail-value"><a class="about-repo-link" href="https://github.com/HI406/wecom-notice" target="_blank" rel="noopener noreferrer">' + icon('github', 16) + '<span>github.com/HI406/wecom-notice</span>' + icon('external', 14) + '</a></div></div></div>';
 
     var capToggle = document.getElementById('set-captcha-enabled');
     var capOffHint = document.getElementById('set-captcha-off-hint');
