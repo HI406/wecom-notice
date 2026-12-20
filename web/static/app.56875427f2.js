@@ -2264,7 +2264,7 @@
     appEl.innerHTML =
       '<div class="layout">' +
       '<aside class="sidebar" id="sidebar">' +
-      '<div class="sidebar-brand"><span class="brand-mark">' + icon('chat', 18) + '</span><div><div class="brand-name">消息中转站</div><div class="brand-sub">WECOM BRIDGE</div></div></div>' +
+      '<div class="sidebar-brand"><span class="brand-mark brand-logo" aria-hidden="true"></span><div><div class="brand-name">消息中转站</div><div class="brand-sub">WECOM BRIDGE</div></div></div>' +
       '<nav class="nav" aria-label="主导航">' + navHTML + '</nav>' +
       '<div class="sidebar-foot"><div class="user-chip"><span class="avatar">' + esc((state.user.username || '?').slice(0, 1).toUpperCase()) + '</span>' +
       '<div class="user-meta"><div class="user-name">' + esc(state.user.username) + '</div><div class="user-role">' + (isAdmin ? '管理员' : '成员') + '</div></div>' +
@@ -4214,7 +4214,7 @@
       return '<div class="card bot-card" data-bot-card="' + b.id + '">' +
         '<div class="bot-card-head"><div><div class="bot-card-title">' + esc(b.name) + '</div>' +
         '<div class="bot-card-route mono small">推送 /' + esc(b.route_suffix) + ' · 回调 /' + esc(b.route_suffix) + '/callback</div></div>' +
-        '<div class="flex gap-8 wrap">' + badges + '</div></div>' +
+        '<div class="bot-card-badges">' + badges + '</div></div>' +
         '<div class="tag-list">' + readiness + '</div>' +
         '<div class="bot-stats"><span>' + icon('inbox', 13) + ' 消息 ' + (b.message_count || 0) + '</span><span>' + icon('wizard', 13) + ' 自动回复规则 ' + (b.keyword_count || 0) + '</span></div>' +
         (verifyLine ? '<div class="bot-verify small muted">' + verifyLine + '</div>' : '') +
