@@ -280,7 +280,7 @@ func (s *Server) executeScheduleRun(sm *store.ScheduledMessage, runID int64, sch
 			"scheduled_for":    scheduledFor,
 			"schedule_trigger": trigger,
 		},
-	}, "schedule")
+	}, sourceMeta{Source: "schedule", Label: "定时计划「" + sm.Name + "」"})
 	if out.ErrCode != 0 {
 		if ferr := s.store.FinishScheduleRun(runID, "failed", out.MessageID, out.ErrMsg, finishAt()); ferr != nil {
 			slog.Error("更新定时运行记录失败", "error", ferr, "run_id", runID)

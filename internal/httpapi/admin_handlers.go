@@ -81,11 +81,48 @@ type outgoingOptions struct {
 	Extra map[string]any
 }
 
+// sourceMeta 描述一次出站消息的来源元数据，用于消息记录与日志审计。
+type sourceMeta struct {
+	Source    string // 来源类型：api/test/schedule/keyword 等
+	Label     string // 可读来源说明：推送令牌名、测试操作人、规则名或计划名
+	IP        string // 调用方 IP（外部 API 推送时优先取真实客户端 IP）
+	UserAgent string // 调用方 User-Agent
+}
+
+// normalizeSourceMeta 清洗来源元数据：去空白并限制字段长度，避免异常请求头撑爆消息记录。
+//
+// 参数：meta 为原始来源元数据。
+// 返回值：规范化后的来源元数据（Source 为空时回退为 api）。
+func normalizeSourceMeta(meta sourceMeta) sourceMeta {
+	meta.Source = strings.TrimSpace(meta.Source)
+	if meta.Source == "" {
+		meta.Source = "api"
+	}
+	meta.Label = truncate(strings.TrimSpace(meta.Label), 200)
+	meta.IP = truncate(strings.TrimSpace(meta.IP), 64)
+	meta.UserAgent = truncate(strings.TrimSpace(meta.UserAgent), 300)
+	return meta
+}
+
+// applySourceMeta 将规范化后的来源元数据写入消息记录。
+//
+// 参数：msg 为待落库的消息；meta 为来源元数据。
+// 返回值：写入来源信息后的消息指针。
+func applySourceMeta(msg *store.Message, meta sourceMeta) *store.Message {
+	meta = normalizeSourceMeta(meta)
+	msg.Source = meta.Source
+	msg.SourceLabel = meta.Label
+	msg.SourceIP = meta.IP
+	msg.SourceUserAgent = meta.UserAgent
+	return msg
+}
+
 // deliverOutgoing 执行一次主动发送：校验参数、调用企业微信并落库（成功或失败都落库）。
 //
-// 参数：ctx 为上下文；bot 为机器人配置；opts 为发送参数（接收对象任一非空时只使用覆盖值）；source 为来源。
+// 参数：ctx 为上下文；bot 为机器人配置；opts 为发送参数（接收对象任一非空时只使用覆盖值）；meta 为来源元数据。
 // 返回值：发送结果（含兼容错误码与 HTTP 状态码）。
-func (s *Server) deliverOutgoing(ctx context.Context, bot *store.Bot, opts outgoingOptions, source string) sendOutcome {
+func (s *Server) deliverOutgoing(ctx context.Context, bot *store.Bot, opts outgoingOptions, meta sourceMeta) sendOutcome {
+	meta = normalizeSourceMeta(meta)
 	if !bot.Enabled {
 		return sendOutcome{ErrCode: 40003, ErrMsg: "机器人已被禁用", HTTPStatus: http.StatusNotFound}
 	}
@@ -192,7 +229,7 @@ func (s *Server) deliverOutgoing(ctx context.Context, bot *store.Bot, opts outgo
 	secret, decErr := s.box.Decrypt(bot.CorpSecretEnc)
 	if decErr != nil || secret == "" || bot.CorpID == "" || bot.AgentID == 0 {
 		msg := "机器人配置不完整：请先在配置向导中填写企业 ID、AgentId 和 Secret"
-		_, _ = s.store.InsertMessage(&store.Message{BotID: bot.ID, Direction: "out", MsgType: msgType, Sender: senderLabel, Content: storedContent, Source: source, Status: "failed", Error: msg, Extra: storedExtra, CreatedAt: now})
+		_, _ = s.store.InsertMessage(applySourceMeta(&store.Message{BotID: bot.ID, Direction: "out", MsgType: msgType, Sender: senderLabel, Content: storedContent, Status: "failed", Error: msg, Extra: storedExtra, CreatedAt: now}, meta))
 		return sendOutcome{ErrCode: 50001, ErrMsg: msg, HTTPStatus: http.StatusOK}
 	}
 
@@ -205,7 +242,7 @@ func (s *Server) deliverOutgoing(ctx context.Context, bot *store.Bot, opts outgo
 		if ierr != nil {
 			human := wecom.HumanizeError(ierr)
 			slog.Warn("图片上传企业微信失败", "error", ierr, "errcode_msg", human, "bot_id", bot.ID)
-			_, _ = s.store.InsertMessage(&store.Message{BotID: bot.ID, Direction: "out", MsgType: "image", Sender: senderLabel, Content: "[图片]", Source: source, Status: "failed", Error: human, CreatedAt: now})
+			_, _ = s.store.InsertMessage(applySourceMeta(&store.Message{BotID: bot.ID, Direction: "out", MsgType: "image", Sender: senderLabel, Content: "[图片]", Status: "failed", Error: human, CreatedAt: now}, meta))
 			return sendOutcome{ErrCode: 50001, ErrMsg: human, HTTPStatus: http.StatusOK}
 		}
 		_, err := s.wecom.SendWithOptions(ctx, bot.ID, bot.CorpID, secret, bot.AgentID, wecom.SendOptions{
@@ -214,10 +251,10 @@ func (s *Server) deliverOutgoing(ctx context.Context, bot *store.Bot, opts outgo
 		if err != nil {
 			human := wecom.HumanizeError(err)
 			slog.Warn("主动发送图片失败", "error", err, "errcode_msg", human, "bot_id", bot.ID)
-			_, _ = s.store.InsertMessage(&store.Message{BotID: bot.ID, Direction: "out", MsgType: "image", Sender: senderLabel, Content: "[图片]", MediaID: mediaID, Source: source, Status: "failed", Error: human, CreatedAt: now})
+			_, _ = s.store.InsertMessage(applySourceMeta(&store.Message{BotID: bot.ID, Direction: "out", MsgType: "image", Sender: senderLabel, Content: "[图片]", MediaID: mediaID, Status: "failed", Error: human, CreatedAt: now}, meta))
 			return sendOutcome{ErrCode: 50001, ErrMsg: human, HTTPStatus: http.StatusOK}
 		}
-		msg := &store.Message{BotID: bot.ID, Direction: "out", MsgType: "image", Sender: senderLabel, Content: "[图片]", MediaID: mediaID, Source: source, Status: "sent", CreatedAt: now}
+		msg := applySourceMeta(&store.Message{BotID: bot.ID, Direction: "out", MsgType: "image", Sender: senderLabel, Content: "[图片]", MediaID: mediaID, Status: "sent", CreatedAt: now}, meta)
 		id, ierr2 := s.store.InsertMessage(msg)
 		if ierr2 != nil {
 			slog.Error("发送成功但写入图片消息记录失败", "error", ierr2)
@@ -248,10 +285,10 @@ func (s *Server) deliverOutgoing(ctx context.Context, bot *store.Bot, opts outgo
 	if err != nil {
 		human := wecom.HumanizeError(err)
 		slog.Warn("主动发送消息失败", "error", err, "errcode_msg", human, "bot_id", bot.ID)
-		_, _ = s.store.InsertMessage(&store.Message{BotID: bot.ID, Direction: "out", MsgType: msgType, Sender: senderLabel, Content: storedContent, Source: source, Status: "failed", Error: human, Extra: storedExtra, CreatedAt: now})
+		_, _ = s.store.InsertMessage(applySourceMeta(&store.Message{BotID: bot.ID, Direction: "out", MsgType: msgType, Sender: senderLabel, Content: storedContent, Status: "failed", Error: human, Extra: storedExtra, CreatedAt: now}, meta))
 		return sendOutcome{ErrCode: 50001, ErrMsg: human, HTTPStatus: http.StatusOK}
 	}
-	msg := &store.Message{BotID: bot.ID, Direction: "out", MsgType: msgType, Sender: senderLabel, Content: storedContent, Source: source, Status: "sent", Extra: storedExtra, CreatedAt: now}
+	msg := applySourceMeta(&store.Message{BotID: bot.ID, Direction: "out", MsgType: msgType, Sender: senderLabel, Content: storedContent, Status: "sent", Extra: storedExtra, CreatedAt: now}, meta)
 	id, err := s.store.InsertMessage(msg)
 	if err != nil {
 		slog.Error("发送成功但写入消息记录失败", "error", err)

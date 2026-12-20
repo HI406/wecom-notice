@@ -14,9 +14,9 @@ func (s *Store) InsertMessage(m *Message) (int64, error) {
 	if m.CreatedAt == "" {
 		m.CreatedAt = nowUTC()
 	}
-	res, err := s.db.Exec(`INSERT INTO messages(bot_id, direction, msg_type, sender, content, media_id, source, status, error, reply_to, extra, created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-		m.BotID, m.Direction, m.MsgType, m.Sender, m.Content, m.MediaID, m.Source, m.Status, m.Error, m.ReplyTo, m.Extra, m.CreatedAt)
+	res, err := s.db.Exec(`INSERT INTO messages(bot_id, direction, msg_type, sender, content, media_id, source, source_label, source_ip, source_user_agent, status, error, reply_to, extra, created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		m.BotID, m.Direction, m.MsgType, m.Sender, m.Content, m.MediaID, m.Source, m.SourceLabel, m.SourceIP, m.SourceUserAgent, m.Status, m.Error, m.ReplyTo, m.Extra, m.CreatedAt)
 	if err != nil {
 		return 0, err
 	}
@@ -42,9 +42,11 @@ func (s *Store) ListMessages(f MessageFilter) ([]Message, int, error) {
 	where := []string{"1=1"}
 	args := []any{}
 	if f.Query != "" {
-		where = append(where, "m.content LIKE ? ESCAPE '\\'")
+		// 搜索同时覆盖消息内容、对方、来源说明与来源 IP，方便按推送令牌或来源地址审计。
+		where = append(where, "(m.content LIKE ? ESCAPE '\\' OR m.sender LIKE ? ESCAPE '\\' OR m.source_label LIKE ? ESCAPE '\\' OR m.source_ip LIKE ? ESCAPE '\\')")
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(f.Query)
-		args = append(args, "%"+escaped+"%")
+		like := "%" + escaped + "%"
+		args = append(args, like, like, like, like)
 	}
 	if f.Direction == "in" || f.Direction == "out" {
 		where = append(where, "m.direction = ?")
@@ -91,7 +93,7 @@ func (s *Store) ListMessages(f MessageFilter) ([]Message, int, error) {
 	offset := (f.Page - 1) * f.Size
 	queryArgs := append(append([]any{}, args...), f.Size, offset)
 	rows, err := s.db.Query(`SELECT m.id, m.bot_id, m.direction, m.msg_type, m.sender, m.content, m.media_id,
-		m.source, m.status, m.error, m.reply_to, m.extra, m.created_at, m.media_expired,
+		m.source, m.source_label, m.source_ip, m.source_user_agent, m.status, m.error, m.reply_to, m.extra, m.created_at, m.media_expired,
 		COALESCE(b.route_suffix, ''), COALESCE(b.name, ''),
 		CASE WHEN mm.id IS NULL THEN 0 ELSE 1 END, COALESCE(mm.mime, ''), COALESCE(mm.size, 0),
 		COALESCE(d.status, ''), COALESCE(d.last_error, ''), COALESCE(d.id, 0), COALESCE(d.attempts, 0)
@@ -111,7 +113,7 @@ func (s *Store) ListMessages(f MessageFilter) ([]Message, int, error) {
 		var m Message
 		var hasMedia, mediaExpired int
 		if err := rows.Scan(&m.ID, &m.BotID, &m.Direction, &m.MsgType, &m.Sender, &m.Content, &m.MediaID,
-			&m.Source, &m.Status, &m.Error, &m.ReplyTo, &m.Extra, &m.CreatedAt, &mediaExpired,
+			&m.Source, &m.SourceLabel, &m.SourceIP, &m.SourceUserAgent, &m.Status, &m.Error, &m.ReplyTo, &m.Extra, &m.CreatedAt, &mediaExpired,
 			&m.BotRoute, &m.BotName, &hasMedia, &m.MediaMime, &m.MediaSize,
 			&m.DeliveryStatus, &m.DeliveryError, &m.DeliveryID, &m.DeliveryTries); err != nil {
 			return nil, 0, err
@@ -143,7 +145,7 @@ func (s *Store) ListMessagesSince(afterID int64, limit int, direction string, bo
 	}
 	args = append(args, limit)
 	rows, err := s.db.Query(`SELECT m.id, m.bot_id, m.direction, m.msg_type, m.sender, m.content, m.media_id,
-		m.source, m.status, m.error, m.reply_to, m.extra, m.created_at, m.media_expired,
+		m.source, m.source_label, m.source_ip, m.source_user_agent, m.status, m.error, m.reply_to, m.extra, m.created_at, m.media_expired,
 		COALESCE(b.route_suffix, ''), COALESCE(b.name, ''),
 		CASE WHEN mm.id IS NULL THEN 0 ELSE 1 END, COALESCE(mm.mime, ''), COALESCE(mm.size, 0)
 		FROM messages m
@@ -159,7 +161,7 @@ func (s *Store) ListMessagesSince(afterID int64, limit int, direction string, bo
 		var m Message
 		var hasMedia, mediaExpired int
 		if err := rows.Scan(&m.ID, &m.BotID, &m.Direction, &m.MsgType, &m.Sender, &m.Content, &m.MediaID,
-			&m.Source, &m.Status, &m.Error, &m.ReplyTo, &m.Extra, &m.CreatedAt, &mediaExpired,
+			&m.Source, &m.SourceLabel, &m.SourceIP, &m.SourceUserAgent, &m.Status, &m.Error, &m.ReplyTo, &m.Extra, &m.CreatedAt, &mediaExpired,
 			&m.BotRoute, &m.BotName, &hasMedia, &m.MediaMime, &m.MediaSize); err != nil {
 			return nil, err
 		}
@@ -261,7 +263,7 @@ func (s *Store) LastInboundMessage() (*Message, error) {
 func (s *Store) LastInboundMessageForBot(botID int64) (*Message, error) {
 	m := &Message{}
 	query := `SELECT m.id, m.bot_id, m.direction, m.msg_type, m.sender, m.content, m.media_id,
-		m.source, m.status, m.error, m.reply_to, m.extra, m.created_at, m.media_expired,
+		m.source, m.source_label, m.source_ip, m.source_user_agent, m.status, m.error, m.reply_to, m.extra, m.created_at, m.media_expired,
 		COALESCE(b.route_suffix, ''), COALESCE(b.name, ''),
 		CASE WHEN mm.id IS NULL THEN 0 ELSE 1 END, COALESCE(mm.mime, ''), COALESCE(mm.size, 0)
 		FROM messages m
@@ -276,7 +278,7 @@ func (s *Store) LastInboundMessageForBot(botID int64) (*Message, error) {
 	query += ` ORDER BY m.id DESC LIMIT 1`
 	var hasMedia, mediaExpired int
 	err := s.db.QueryRow(query, args...).Scan(&m.ID, &m.BotID, &m.Direction, &m.MsgType, &m.Sender, &m.Content, &m.MediaID,
-		&m.Source, &m.Status, &m.Error, &m.ReplyTo, &m.Extra, &m.CreatedAt, &mediaExpired, &m.BotRoute, &m.BotName,
+		&m.Source, &m.SourceLabel, &m.SourceIP, &m.SourceUserAgent, &m.Status, &m.Error, &m.ReplyTo, &m.Extra, &m.CreatedAt, &mediaExpired, &m.BotRoute, &m.BotName,
 		&hasMedia, &m.MediaMime, &m.MediaSize)
 	if err != nil {
 		return nil, err
@@ -294,7 +296,7 @@ func (s *Store) GetMessage(id int64) (*Message, error) {
 	m := &Message{}
 	var hasMedia, mediaExpired int
 	err := s.db.QueryRow(`SELECT m.id, m.bot_id, m.direction, m.msg_type, m.sender, m.content, m.media_id,
-		m.source, m.status, m.error, m.reply_to, m.extra, m.created_at, m.media_expired,
+		m.source, m.source_label, m.source_ip, m.source_user_agent, m.status, m.error, m.reply_to, m.extra, m.created_at, m.media_expired,
 		COALESCE(b.route_suffix, ''), COALESCE(b.name, ''),
 		CASE WHEN mm.id IS NULL THEN 0 ELSE 1 END, COALESCE(mm.mime, ''), COALESCE(mm.size, 0)
 		FROM messages m
@@ -302,7 +304,7 @@ func (s *Store) GetMessage(id int64) (*Message, error) {
 		LEFT JOIN message_media mm ON mm.message_id = m.id
 		WHERE m.id=?`, id).
 		Scan(&m.ID, &m.BotID, &m.Direction, &m.MsgType, &m.Sender, &m.Content, &m.MediaID,
-			&m.Source, &m.Status, &m.Error, &m.ReplyTo, &m.Extra, &m.CreatedAt, &mediaExpired, &m.BotRoute, &m.BotName,
+			&m.Source, &m.SourceLabel, &m.SourceIP, &m.SourceUserAgent, &m.Status, &m.Error, &m.ReplyTo, &m.Extra, &m.CreatedAt, &mediaExpired, &m.BotRoute, &m.BotName,
 			&hasMedia, &m.MediaMime, &m.MediaSize)
 	if err != nil {
 		return nil, err
@@ -337,10 +339,10 @@ func (s *Store) UpdateMessageStatus(id int64, status, errMsg string) error {
 // 返回值：自动回复消息；不存在返回 sql.ErrNoRows。
 func (s *Store) FindKeywordReplyByInbound(inboundID int64) (*Message, error) {
 	m := &Message{}
-	err := s.db.QueryRow(`SELECT id, bot_id, direction, msg_type, sender, content, media_id, source, status, error, reply_to, extra, created_at
+	err := s.db.QueryRow(`SELECT id, bot_id, direction, msg_type, sender, content, media_id, source, source_label, source_ip, source_user_agent, status, error, reply_to, extra, created_at
 		FROM messages WHERE reply_to=? AND source='keyword' ORDER BY id DESC LIMIT 1`, inboundID).
 		Scan(&m.ID, &m.BotID, &m.Direction, &m.MsgType, &m.Sender, &m.Content, &m.MediaID,
-			&m.Source, &m.Status, &m.Error, &m.ReplyTo, &m.Extra, &m.CreatedAt)
+			&m.Source, &m.SourceLabel, &m.SourceIP, &m.SourceUserAgent, &m.Status, &m.Error, &m.ReplyTo, &m.Extra, &m.CreatedAt)
 	if err != nil {
 		return nil, err
 	}

@@ -37,6 +37,9 @@ type IncomingJob struct {
 	ThumbMediaID string // 入站视频缩略图素材 ID
 	FileName     string // 入站文件原始文件名
 	FileSize     int64  // 入站文件字节数（企业微信 XML 声明值，仅作展示）
+	SourceLabel  string // 入站来源说明（如“企业微信回调”或“开发模式模拟”）
+	SourceIP     string // 回调请求来源 IP（用于审计）
+	SourceAgent  string // 回调请求 User-Agent
 }
 
 // outboundJob 是一条待异步发送的自动回复任务。
@@ -424,16 +427,19 @@ func (p *Pipeline) process(job IncomingJob) {
 		createdAt = time.Now().UTC().Format(time.RFC3339)
 	}
 	msg := &store.Message{
-		BotID:     job.BotID,
-		Direction: "in",
-		MsgType:   job.MsgType,
-		Sender:    job.From,
-		Content:   job.Content,
-		MediaID:   job.MediaID,
-		Source:    "wecom",
-		Status:    "received",
-		Extra:     job.Extra,
-		CreatedAt: createdAt,
+		BotID:           job.BotID,
+		Direction:       "in",
+		MsgType:         job.MsgType,
+		Sender:          job.From,
+		Content:         job.Content,
+		MediaID:         job.MediaID,
+		Source:          "wecom",
+		SourceLabel:     job.SourceLabel,
+		SourceIP:        job.SourceIP,
+		SourceUserAgent: job.SourceAgent,
+		Status:          "received",
+		Extra:           job.Extra,
+		CreatedAt:       createdAt,
 	}
 	msgID, err := p.store.InsertMessage(msg)
 	if err != nil {
@@ -580,7 +586,7 @@ func (p *Pipeline) handleAutoReply(job IncomingJob, inboundID int64) (*webhook.A
 		extraMap["failed_reason"] = verifyErr.Error()
 		replyMsg := &store.Message{
 			BotID: bot.ID, Direction: "out", MsgType: rule.ReplyType, Sender: job.From,
-			Content: replyContent, Source: "keyword", Status: "failed", Error: verifyErr.Error(),
+			Content: replyContent, Source: "keyword", SourceLabel: "自动回复规则「" + rule.Name + "」", Status: "failed", Error: verifyErr.Error(),
 			ReplyTo: inboundID, Extra: ParseExtra(extraMap),
 		}
 		p.recordRuleHitAsync(rule.ID)
@@ -610,7 +616,7 @@ func (p *Pipeline) handleAutoReply(job IncomingJob, inboundID int64) (*webhook.A
 	}
 	replyMsg := &store.Message{
 		BotID: bot.ID, Direction: "out", MsgType: finalType, Sender: job.From,
-		Content: storedContent, Source: "keyword", Status: "sending",
+		Content: storedContent, Source: "keyword", SourceLabel: "自动回复规则「" + rule.Name + "」", Status: "sending",
 		ReplyTo: inboundID, Extra: ParseExtra(extraMap),
 	}
 	replyID, insertErr := p.store.InsertMessage(replyMsg)

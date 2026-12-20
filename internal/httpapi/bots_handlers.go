@@ -615,7 +615,12 @@ func (s *Server) handleBotTestSend(w http.ResponseWriter, r *http.Request) {
 		Description: req.Description,
 		URL:         req.URL,
 		BtnTxt:      req.BtnTxt,
-	}, "web")
+	}, sourceMeta{
+		Source:    "test",
+		Label:     "系统内测试发送（发送消息 / 配置向导测试）· 操作人 " + user.Username,
+		IP:        clientIP(r),
+		UserAgent: r.UserAgent(),
+	})
 	if out.ErrCode != 0 {
 		writeErr(w, http.StatusBadRequest, out.ErrMsg)
 		return

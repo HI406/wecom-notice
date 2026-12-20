@@ -138,6 +138,26 @@ var migrations = []migration{
 	{version: 7, name: "media_types_and_expiry", apply: migrateV7},
 	{version: 8, name: "security_permissions_ops", apply: migrateV8},
 	{version: 9, name: "ai_assistant", apply: migrateV9},
+	{version: 10, name: "message_source_metadata", apply: migrateV10},
+}
+
+// migrateV10 执行 v3.6 增量迁移：为消息记录增加来源说明、调用方 IP 与 User-Agent 字段，便于审计区分来源程序。
+//
+// 参数：tx 为迁移事务。
+// 返回值：执行失败返回 error（由调用方回滚整个事务）。
+func migrateV10(tx *sql.Tx) error {
+	statements := []string{
+		`ALTER TABLE messages ADD COLUMN source_label TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE messages ADD COLUMN source_ip TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE messages ADD COLUMN source_user_agent TEXT NOT NULL DEFAULT ''`,
+		`CREATE INDEX IF NOT EXISTS idx_messages_source_ip ON messages(source_ip)`,
+	}
+	for _, stmt := range statements {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("执行 v3.6 消息来源元数据迁移语句失败: %w", err)
+		}
+	}
+	return nil
 }
 
 // migrateV9 执行 v3.5 增量迁移：新增 AI 全局设置表、规则级 AI 配置表与每日用量表。

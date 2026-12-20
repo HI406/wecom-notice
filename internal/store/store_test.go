@@ -43,8 +43,8 @@ func TestOpenMigratesV1Database(t *testing.T) {
 		t.Fatalf("打开并迁移 v1 数据库失败: %v", err)
 	}
 	version, err := st.SchemaVersion()
-	if err != nil || version != 9 {
-		t.Fatalf("迁移后版本应为 6，实际 %d（err=%v）", version, err)
+	if err != nil || version != 10 {
+		t.Fatalf("迁移后版本应为 10，实际 %d（err=%v）", version, err)
 	}
 	bot, err := st.GetDefaultBot()
 	if err != nil {
@@ -94,7 +94,7 @@ func TestOpenMigratesV1Database(t *testing.T) {
 		t.Fatalf("重复打开数据库失败: %v", err)
 	}
 	defer st2.Close()
-	if v, _ := st2.SchemaVersion(); v != 9 {
+	if v, _ := st2.SchemaVersion(); v != 10 {
 		t.Fatalf("重复打开后版本应仍为 6，实际 %d", v)
 	}
 	rules, err = st2.ListKeywordRules(1)
@@ -110,7 +110,7 @@ func TestOpenFreshDatabase(t *testing.T) {
 		t.Fatalf("打开新数据库失败: %v", err)
 	}
 	defer st.Close()
-	if v, err := st.SchemaVersion(); err != nil || v != 9 {
+	if v, err := st.SchemaVersion(); err != nil || v != 10 {
 		t.Fatalf("新数据库版本应为 6，实际 %d err=%v", v, err)
 	}
 	bot, err := st.EnsureDefaultBot()

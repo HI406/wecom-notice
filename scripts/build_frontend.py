@@ -25,7 +25,7 @@ def write_hashed(prefix: str, suffix: str, text: str) -> str:
 
 def main() -> None:
     css = read("app.css").rstrip("\n") + "\n\n/* 通知接入：分步配置界面 */\n" + read("integrations.css").strip("\n") + "\n"
-    js = "\n".join([read("integrations.core.js").rstrip("\n"), "; " + read("integrations.js").rstrip("\n"), "; " + read("onboarding.core.js").rstrip("\n"), "; " + read("app.js").rstrip("\n")]) + "\n"
+    js = "\n".join([read("integrations.core.js").rstrip("\n"), "; " + read("integrations.js").rstrip("\n"), "; " + read("onboarding.core.js").rstrip("\n"), "; " + read("auto_reply.js").rstrip("\n"), "; " + read("app.js").rstrip("\n")]) + "\n"
     app_css = write_hashed("app", "css", css)
     app_js = write_hashed("app", "js", js)
     signin_js = write_hashed("signin", "js", read("signin.js").rstrip("\n") + "\n")

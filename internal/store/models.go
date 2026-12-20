@@ -97,11 +97,17 @@ type Message struct {
 	Content   string `json:"content"`
 	MediaID   string `json:"media_id"`
 	Source    string `json:"source"`
-	Status    string `json:"status"`
-	Error     string `json:"error,omitempty"`
-	ReplyTo   int64  `json:"reply_to,omitempty"`
-	Extra     string `json:"extra,omitempty"`
-	CreatedAt string `json:"created_at"`
+	// SourceLabel 是来源的可读说明（如推送令牌名、测试操作人、规则名/计划名），用于审计区分来源程序。
+	SourceLabel string `json:"source_label,omitempty"`
+	// SourceIP 是调用方 IP（推送/测试请求优先取反向代理传入的真实客户端 IP）。
+	SourceIP string `json:"source_ip,omitempty"`
+	// SourceUserAgent 是调用方 User-Agent（截断保存，便于排查具体客户端）。
+	SourceUserAgent string `json:"source_user_agent,omitempty"`
+	Status          string `json:"status"`
+	Error           string `json:"error,omitempty"`
+	ReplyTo         int64  `json:"reply_to,omitempty"`
+	Extra           string `json:"extra,omitempty"`
+	CreatedAt       string `json:"created_at"`
 	// MediaExpired 表示该消息的媒体文件因保留期清理已过期（消息文本仍保留）。
 	MediaExpired bool `json:"media_expired,omitempty"`
 

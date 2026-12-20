@@ -60,8 +60,8 @@ func TestMigrateV5PreservesRules(t *testing.T) {
 		t.Fatalf("升级 v4 数据库失败: %v", err)
 	}
 	defer st.Close()
-	if v, err := st.SchemaVersion(); err != nil || v != 9 {
-		t.Fatalf("升级后版本应为 6，实际 %d err=%v", v, err)
+	if v, err := st.SchemaVersion(); err != nil || v != 10 {
+		t.Fatalf("升级后版本应为 10，实际 %d err=%v", v, err)
 	}
 	rules, err := st.ListKeywordRules(1)
 	if err != nil || len(rules) != 2 {

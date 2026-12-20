@@ -90,7 +90,7 @@ func (p *Pipeline) handleAIReply(bot *store.Bot, job IncomingJob, inboundID int6
 	extraMap := map[string]any{"rule_id": rule.ID, "rule_name": rule.Name, "ai": true}
 	placeholder := &store.Message{
 		BotID: bot.ID, Direction: "out", MsgType: "text", Sender: job.From,
-		Content: "", Source: "keyword", Status: "generating", ReplyTo: inboundID,
+		Content: "", Source: "keyword", SourceLabel: "自动回复规则「" + rule.Name + "」（AI 生成）", Status: "generating", ReplyTo: inboundID,
 		Extra: ParseExtra(extraMap),
 	}
 	replyID, insertErr := p.store.InsertMessage(placeholder)

@@ -140,17 +140,25 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"errcode": 42901, "errmsg": "rate limit exceeded"})
 		return
 	}
-	if !s.validateBotSendKey(bot, sendkey) {
+	keyMatched, keyLabel := s.validateBotSendKey(bot, sendkey)
+	if !keyMatched {
 		writeJSON(w, http.StatusOK, map[string]any{"errcode": 40001, "errmsg": "invalid sendkey"})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
+	meta := sourceMeta{
+		Source:    "api",
+		Label:     "兼容推送路径 " + r.Method + " /" + route + " · " + keyLabel,
+		IP:        clientIP(r),
+		UserAgent: r.UserAgent(),
+	}
 	out := s.deliverOutgoing(ctx, bot, outgoingOptions{
 		MsgType: params["msg_type"], Content: params["msg"], ToUser: params["touser"], ToParty: params["toparty"], ToTag: params["totag"],
 		ImageBase64: params["image_base64"], ImageURL: params["image_url"],
 		Title: params["title"], Description: params["description"], URL: params["url"], BtnTxt: params["btntxt"],
-	}, "api")
+	}, meta)
+	slog.Info("兼容路径推送已处理", "route", route, "source_label", meta.Label, "ip", meta.IP, "message_id", out.MessageID, "errcode", out.ErrCode)
 	resp := map[string]any{"errcode": out.ErrCode, "errmsg": out.ErrMsg, "bot": bot.RouteSuffix}
 	if out.ErrCode == 0 {
 		resp["message_id"] = out.MessageID
@@ -161,41 +169,45 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 // validateBotSendKey 校验 sendkey 是否匹配指定机器人的主 sendkey 或任一额外推送令牌（常量时间比较）。
 //
 // 参数：bot 为目标机器人；sendkey 为明文口令。
-// 返回值：匹配返回 true；匹配额外令牌时会更新其最近使用时间。
-func (s *Server) validateBotSendKey(bot *store.Bot, sendkey string) bool {
+// 返回值：是否匹配，以及匹配到的密钥可读名称（用于消息记录审计）；匹配额外令牌时会更新其最近使用时间。
+func (s *Server) validateBotSendKey(bot *store.Bot, sendkey string) (bool, string) {
 	if sendkey == "" {
-		return false
+		return false, ""
 	}
 	keyHash := sha256Hex(sendkey)
 	if bot.SendKeyHash != "" && constantTimeEqual(keyHash, bot.SendKeyHash) {
-		return true
+		return true, "主 sendkey"
 	}
 	keys, err := s.store.ListBotSendKeys(bot.ID)
 	if err != nil {
 		slog.Error("查询机器人推送令牌失败", "error", err, "bot_id", bot.ID)
-		return false
+		return false, ""
 	}
 	for i := range keys {
 		if keys[i].Enabled && constantTimeEqual(keyHash, keys[i].KeyHash) {
 			s.touchBotSendKeyThrottled(keys[i].ID)
-			return true
+			name := strings.TrimSpace(keys[i].Name)
+			if name == "" {
+				name = "推送令牌 #" + strconv.FormatInt(keys[i].ID, 10)
+			}
+			return true, "推送密钥「" + name + "」"
 		}
 	}
-	return false
+	return false, ""
 }
 
 // findBotBySendKey 在所有未删除机器人中按 sendkey（主 sendkey 或额外令牌）哈希匹配所属机器人。
 //
 // 参数：key 为 Bearer/参数中的明文 sendkey。
-// 返回值：匹配到的机器人、匹配的额外令牌 ID（主令牌为 0）；未匹配返回 nil；查询失败返回 error。
-func (s *Server) findBotBySendKey(key string) (*store.Bot, int64, error) {
+// 返回值：匹配到的机器人、匹配的额外令牌 ID（主令牌为 0）、密钥可读名称（用于审计）；未匹配返回 nil；查询失败返回 error。
+func (s *Server) findBotBySendKey(key string) (*store.Bot, int64, string, error) {
 	if key == "" {
-		return nil, 0, nil
+		return nil, 0, "", nil
 	}
 	keyHash := sha256Hex(key)
 	records, err := s.store.ListSendKeyRecords()
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
 	var matchedBotID, matchedKeyID int64
 	for _, rec := range records {
@@ -206,22 +218,31 @@ func (s *Server) findBotBySendKey(key string) (*store.Bot, int64, error) {
 		}
 	}
 	if matchedBotID == 0 {
-		return nil, 0, nil
+		return nil, 0, "", nil
 	}
 	bot, err := s.store.GetActiveBotByID(matchedBotID)
 	if err != nil {
 		if errIsNoRows(err) {
-			return nil, 0, nil
+			return nil, 0, "", nil
 		}
-		return nil, 0, err
+		return nil, 0, "", err
 	}
 	if !bot.Enabled {
-		return nil, 0, nil
+		return nil, 0, "", nil
 	}
+	keyLabel := "主 sendkey"
 	if matchedKeyID > 0 {
 		s.touchBotSendKeyThrottled(matchedKeyID)
+		keyLabel = "推送密钥 #" + strconv.FormatInt(matchedKeyID, 10)
+		if item, kerr := s.store.GetBotSendKey(matchedKeyID); kerr == nil {
+			if name := strings.TrimSpace(item.Name); name != "" {
+				keyLabel = "推送密钥「" + name + "」"
+			}
+		} else {
+			slog.Warn("读取推送令牌名称失败，使用编号代替", "error", kerr, "sendkey_id", matchedKeyID)
+		}
 	}
-	return bot, matchedKeyID, nil
+	return bot, matchedKeyID, keyLabel, nil
 }
 
 // handleAPISend 是给后端程序使用的 JSON 发送接口，使用 sendkey 作为 Bearer Token。
@@ -251,7 +272,7 @@ func (s *Server) handleAPISend(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req, 8<<20) {
 		return
 	}
-	bot, _, err := s.findBotBySendKey(key)
+	bot, _, keyLabel, err := s.findBotBySendKey(key)
 	if err != nil {
 		slog.Error("匹配 sendkey 所属机器人失败", "error", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"errcode": 50001, "errmsg": "服务器内部错误"})
@@ -272,11 +293,18 @@ func (s *Server) handleAPISend(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
+	meta := sourceMeta{
+		Source:    "api",
+		Label:     "JSON 推送接口 POST /api/v1/send · " + keyLabel,
+		IP:        clientIP(r),
+		UserAgent: r.UserAgent(),
+	}
 	out := s.deliverOutgoing(ctx, bot, outgoingOptions{
 		MsgType: req.MsgType, Content: req.Msg, ToUser: req.ToUser, ToParty: req.ToParty, ToTag: req.ToTag,
 		ImageBase64: req.ImageBase64, ImageURL: req.ImageURL,
 		Title: req.Title, Description: req.Description, URL: req.URL, BtnTxt: req.BtnTxt,
-	}, "api")
+	}, meta)
+	slog.Info("JSON API 推送已处理", "route", bot.RouteSuffix, "source_label", meta.Label, "ip", meta.IP, "message_id", out.MessageID, "errcode", out.ErrCode)
 	status := http.StatusOK
 	if out.ErrCode == 40002 {
 		status = http.StatusBadRequest
@@ -598,9 +626,9 @@ func parseOptionalFloat(raw string) any {
 
 // processCallbackPost 处理企业微信消息回调（POST）。
 //
-// 参数：route 为机器人路径；signature、timestamp、nonce 为签名参数；body 为外层 XML 请求体。
+// 参数：route 为机器人路径；signature、timestamp、nonce 为签名参数；body 为外层 XML 请求体；meta 为回调来源元数据。
 // 返回值：HTTP 状态码与响应文本（成功时为空串）。
-func (s *Server) processCallbackPost(route, signature, timestamp, nonce string, body []byte) (int, string) {
+func (s *Server) processCallbackPost(route, signature, timestamp, nonce string, body []byte, meta sourceMeta) (int, string) {
 	bot, err := s.store.GetBotByRoute(route)
 	if err != nil || !bot.Enabled {
 		return http.StatusNotFound, "bot not found"
@@ -733,6 +761,9 @@ func (s *Server) processCallbackPost(route, signature, timestamp, nonce string, 
 		ThumbMediaID: msg.ThumbMediaId,
 		FileName:     msg.FileName,
 		FileSize:     msg.FileSize,
+		SourceLabel:  meta.Label,
+		SourceIP:     meta.IP,
+		SourceAgent:  meta.UserAgent,
 	}
 	if !s.pipeline.Enqueue(job) {
 		slog.Error("入站消息队列已满，返回 500 等待企业微信重试")
@@ -753,7 +784,9 @@ func (s *Server) handleCallbackReceive(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusRequestEntityTooLarge)
 		return
 	}
-	status, respBody := s.processCallbackPost(r.PathValue("route"), q.Get("msg_signature"), q.Get("timestamp"), q.Get("nonce"), body)
+	status, respBody := s.processCallbackPost(r.PathValue("route"), q.Get("msg_signature"), q.Get("timestamp"), q.Get("nonce"), body, sourceMeta{
+		Source: "wecom", Label: "企业微信消息回调", IP: clientIP(r), UserAgent: r.UserAgent(),
+	})
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(status)
 	if respBody != "" {
@@ -855,7 +888,9 @@ func (s *Server) handleDevSimulateCallback(w http.ResponseWriter, r *http.Reques
 	nonce, _ := randomAlphaNum(12)
 	sig := wecom.ComputeSignature(bot.CallbackToken, ts, nonce, encrypted)
 	envelope := wecom.BuildEnvelopeXML(encrypted)
-	status, respBody := s.processCallbackPost(route, sig, ts, nonce, []byte(envelope))
+	status, respBody := s.processCallbackPost(route, sig, ts, nonce, []byte(envelope), sourceMeta{
+		Source: "wecom", Label: "开发模式模拟回调", IP: clientIP(r), UserAgent: r.UserAgent(),
+	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": status == http.StatusOK, "status": status, "response": respBody,
 		"message": "已模拟一条微信回复并送入回调处理流程",

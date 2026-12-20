@@ -156,7 +156,7 @@ func (s *Server) handleMessagesExport(w http.ResponseWriter, r *http.Request) {
 		// 写入 UTF-8 BOM，便于 Excel 正确识别中文。
 		_, _ = w.Write([]byte{0xEF, 0xBB, 0xBF})
 		writer := csv.NewWriter(w)
-		_ = writer.Write([]string{"ID", "时间(UTC)", "机器人", "方向", "类型", "来源", "发送者", "内容", "状态", "错误", "是否含媒体", "附加信息"})
+		_ = writer.Write([]string{"ID", "时间(UTC)", "机器人", "方向", "类型", "来源", "发送者", "内容", "状态", "错误", "是否含媒体", "附加信息", "来源说明", "来源IP", "客户端UA"})
 		for _, m := range all {
 			hasMedia := "否"
 			if _, merr := s.store.GetMessageMedia(m.ID); merr == nil {
@@ -175,6 +175,9 @@ func (s *Server) handleMessagesExport(w http.ResponseWriter, r *http.Request) {
 				csvSafeCell(m.Error),
 				hasMedia,
 				csvSafeCell(m.Extra),
+				csvSafeCell(m.SourceLabel),
+				csvSafeCell(m.SourceIP),
+				csvSafeCell(m.SourceUserAgent),
 			})
 		}
 		writer.Flush()

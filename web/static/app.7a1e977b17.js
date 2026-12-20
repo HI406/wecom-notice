@@ -978,6 +978,984 @@
 
   return { MAX_NAME_CHARS: MAX_NAME_CHARS, validateDisplayName: validateDisplayName, routeFromName: routeFromName, suggestRoute: suggestRoute, validateCorpID: validateCorpID, validateAgentId: validateAgentId, validateCorpSecret: validateCorpSecret, routesOf: routesOf, buildCreatePayload: buildCreatePayload };
 });
+; /* 自动回复页与规则向导：把“收到消息 → 匹配规则 → 自动回复”的过程讲清楚，并用一次一步的向导替代长表单。 */
+(function (root) {
+  'use strict';
+  if (!root) return;
+
+  var MATCH_LABELS = { exact: '精确匹配', contains: '包含匹配', prefix: '前缀匹配', regex: '正则匹配', all: '任意消息' };
+  var REPLY_LABELS = { text: '文本', markdown: 'Markdown', textcard: '链接卡片' };
+  var TRIGGER_LABELS = { text: '仅文字消息', image: '仅图片消息', any: '文字或图片都算' };
+  var WIZARD_STEPS = ['什么时候回复', '什么消息算命中', '回复什么内容', '确认并保存'];
+  var MAX_REPLY_BYTES = { text: 2048, markdown: 4096 };
+  var MAX_KEYWORDS = 20;
+
+  // 匹配方式选项卡：用大白话和例子解释每种方式，新手可以直接选最常用的“包含关键词”。
+  var MATCH_CHOICES = [
+    { value: 'contains', title: '消息里出现关键词', desc: '最常用。对方发来的消息里只要包含任一关键词，就会回复。', example: '关键词填「帮助」，对方发「请给我帮助」也会命中。' },
+    { value: 'exact', title: '整条消息完全相同', desc: '只有对方发来的内容和你填的关键词一模一样时才回复。', example: '关键词填「收到」，对方必须只发「收到」两个字。' },
+    { value: 'prefix', title: '消息以关键词开头', desc: '对方发来的消息以某个关键词开头时回复，适合做指令。', example: '关键词填「查询」，对方发「查询 服务器状态」会命中。' },
+    { value: 'all', title: '任何消息都回复（兜底）', desc: '不用填关键词。适合放在最后，作为“没听懂时怎么回”的保底规则。', example: '回复内容填「没听懂，请发『帮助』查看指令」。' },
+    { value: 'regex', title: '高级：正则表达式', desc: '适合匹配订单号、验证码等固定格式；不懂正则可以先不用。', example: '表达式填 订单(\\d+)，可匹配「订单12345」。' }
+  ];
+
+  // 常用回复模板：新手可以从模板开始，向导会自动填好内容，再按步骤检查或修改。
+  var REPLY_TEMPLATES = {
+    help: { name: '帮助菜单', match_type: 'contains', keywords: '帮助\nhelp\n菜单', reply_type: 'text', reply_content: '可用指令：\n1. 帮助 / help - 查看本帮助\n2. 状态 / status - 查看运行状态\n3. 收到 - 确认收到', priority: 100, cooldown_sec: 3, case_insensitive: true },
+    status: { name: '状态回复', match_type: 'contains', keywords: '状态\nstatus', reply_type: 'text', reply_content: '消息中转站运行正常，稍后为您转达。', priority: 100, cooldown_sec: 3, case_insensitive: true },
+    received: { name: '收到确认', match_type: 'exact', keywords: '收到\n好的\nok', reply_type: 'text', reply_content: '已收到。', priority: 100, cooldown_sec: 3, case_insensitive: true }
+  };
+
+  var STARTERS = [
+    { key: 'help', title: '帮助菜单', desc: '有人发「帮助 / help / 菜单」时，自动回复可用指令列表。', example: '包含关键词：帮助、help、菜单' },
+    { key: 'status', title: '状态回复', desc: '有人发「状态 / status」时，自动回复运行状态。', example: '包含关键词：状态、status' },
+    { key: 'received', title: '收到确认', desc: '有人发「收到 / 好的 / ok」时，简单回复“已收到”。', example: '精确匹配：收到、好的、ok' }
+  ];
+
+  /**
+   * 生成一个空白或基于已有规则/模板的向导状态。
+   * 参数：botId 为当前机器人 ID；rule 为编辑的规则（新建为 null）；templateKey 为可选模板键。
+   * 返回值：可直接放入 state.autoReply.wizard 的向导对象。
+   */
+  function makeWizard(botId, rule, templateKey) {
+    var ai = (rule && rule.ai) || {};
+    var data = {
+      name: rule ? (rule.name || '') : '',
+      enabled: rule ? rule.enabled !== false : true,
+      priority: rule && rule.priority != null ? rule.priority : 100,
+      match_type: rule ? (rule.match_type || 'contains') : 'contains',
+      trigger_type: rule ? (rule.trigger_type || 'text') : 'text',
+      case_insensitive: rule ? rule.case_insensitive !== false : true,
+      keywordsText: rule ? (rule.keywords || []).join('\n') : '',
+      forward_webhook: rule ? rule.forward_webhook !== false : true,
+      reply_type: rule ? (rule.reply_type || 'text') : 'text',
+      reply_content: rule ? (rule.reply_content || '') : '',
+      reply_title: rule ? (rule.reply_title || '') : '',
+      reply_description: rule ? (rule.reply_description || '') : '',
+      reply_url: rule ? (rule.reply_url || '') : '',
+      reply_btntxt: rule ? (rule.reply_btntxt || '') : '',
+      cooldown_sec: rule && rule.cooldown_sec != null ? rule.cooldown_sec : 3,
+      ai_enabled: !!ai.enabled,
+      ai_system_prompt: ai.system_prompt || '',
+      ai_knowledge_text: ai.knowledge_text || '',
+      ai_context_messages: ai.context_messages == null ? 6 : ai.context_messages,
+      ai_fallback_reply: ai.fallback_reply || ''
+    };
+    var prefillNotice = '';
+    if (templateKey && REPLY_TEMPLATES[templateKey]) {
+      var tpl = REPLY_TEMPLATES[templateKey];
+      data.name = tpl.name;
+      data.match_type = tpl.match_type;
+      data.keywordsText = tpl.keywords || '';
+      data.reply_type = tpl.reply_type;
+      data.reply_content = tpl.reply_content || '';
+      data.priority = tpl.priority;
+      data.cooldown_sec = tpl.cooldown_sec;
+      data.case_insensitive = tpl.case_insensitive !== false;
+      data.trigger_type = 'text';
+      data.forward_webhook = true;
+      data.enabled = true;
+      prefillNotice = '已套用模板「' + tpl.name + '」。接下来每一步都可以检查或修改，确认无误后保存。';
+    }
+    var w = {
+      botId: botId,
+      ruleId: rule ? rule.id : null,
+      isEdit: !!rule,
+      step: 1,
+      maxStep: 1,
+      busy: false,
+      error: '',
+      notice: prefillNotice,
+      lastFieldKey: 'reply_content',
+      data: data
+    };
+    // 保存初始快照，用于用户返回列表时判断是否有未保存修改。
+    w.snapshot = JSON.stringify(data);
+    return w;
+  }
+
+  /**
+   * 将模板内容应用到向导数据，用于第三步快捷套用。
+   * 参数：data 为向导数据对象；tpl 为模板对象。
+   * 返回值：无。
+   */
+  function applyReplyTemplate(data, tpl) {
+    data.reply_type = tpl.reply_type || 'text';
+    data.reply_content = tpl.reply_content || '';
+    data.reply_title = '';
+    data.reply_description = '';
+    data.reply_url = '';
+    data.reply_btntxt = '';
+  }
+
+  /**
+   * 解析 textarea 中的关键词或正则表达式（每行一个，去掉空行并去重）。
+   * 参数：raw 为文本内容。
+   * 返回值：字符串数组。
+   */
+  function parseKeywords(raw) {
+    var seen = {};
+    var out = [];
+    String(raw || '').split(/\r?\n/).forEach(function (item) {
+      var kw = item.trim();
+      if (kw && !seen[kw]) {
+        seen[kw] = true;
+        out.push(kw);
+      }
+    });
+    return out;
+  }
+
+  /**
+   * 计算字符串的 UTF-8 字节数（用于校验企业微信长度上限）。
+   * 参数：text 为字符串。
+   * 返回值：字节数。
+   */
+  function utf8Bytes(text) {
+    if (root.TextEncoder) return new root.TextEncoder().encode(String(text || '')).length;
+    return unescape(encodeURIComponent(String(text || ''))).length;
+  }
+
+  /**
+   * 根据匹配方式生成一句大白话的触发条件摘要。
+   * 参数：rule 或向导数据（需含 match_type、keywords/keywordsText）。
+   * 返回值：中文摘要。
+   */
+  function ruleWhenText(rule) {
+    var matchType = rule.match_type || 'contains';
+    var kws = rule.keywords || parseKeywords(rule.keywordsText);
+    if (matchType === 'all') return '任何消息都会命中';
+    var preview = kws.slice(0, 3).map(function (k) { return '「' + k + '」'; }).join('、');
+    if (kws.length > 3) preview += ' 等 ' + kws.length + ' 个';
+    if (matchType === 'exact') return '消息完全等于 ' + preview;
+    if (matchType === 'prefix') return '消息以 ' + preview + ' 开头';
+    if (matchType === 'regex') return '正则匹配 ' + preview;
+    return '消息里包含 ' + preview;
+  }
+
+  /**
+   * 生成回复内容的一行预览摘要。
+   * 参数：rule 或向导数据（需含 reply_type、reply_content 等）。
+   * 返回值：摘要文本。
+   */
+  function ruleReplySummary(rule) {
+    var text = rule.reply_type === 'textcard'
+      ? ('[链接卡片] ' + (rule.reply_title || '(未填写标题)'))
+      : String(rule.reply_content || '');
+    text = text.replace(/\s+/g, ' ').trim();
+    if (text.length > 52) text = text.slice(0, 52) + '…';
+    return text || '（未填写回复内容）';
+  }
+
+  /**
+   * 根据关键词自动建议一个规则名称，避免新手卡在“规则名称”字段。
+   * 参数：data 为向导数据。
+   * 返回值：建议名称。
+   */
+  function suggestRuleName(data) {
+    if (data.name && String(data.name).trim()) return String(data.name).trim();
+    if (data.match_type === 'all') return '任意消息兜底';
+    var kws = parseKeywords(data.keywordsText);
+    if (kws.length) return kws[0].slice(0, 30);
+    return '自动回复规则';
+  }
+
+  /**
+   * 把填写区的 DOM 值同步回向导数据对象，保证重新渲染或切换步骤时不丢输入。
+   * 参数：scope 为向导容器元素；w 为向导状态。
+   * 返回值：无。
+   */
+  function syncWizardFields(scope, w) {
+    if (!scope) return;
+    scope.querySelectorAll('[data-wiz-field]').forEach(function (el) {
+      var key = el.getAttribute('data-wiz-field');
+      if (!key) return;
+      if (el.type === 'checkbox') {
+        w.data[key] = el.checked;
+      } else {
+        w.data[key] = el.value;
+      }
+    });
+  }
+
+  /**
+   * 绑定字段实时同步与输入体验（字节计数、聚焦记录、结构变化重绘）。
+   * 参数：scope 为向导容器；w 为向导状态；rerender 为重绘当前向导的回调。
+   * 返回值：无。
+   */
+  function bindWizardFieldEvents(scope, w, rerender) {
+    scope.querySelectorAll('[data-wiz-field]').forEach(function (el) {
+      var key = el.getAttribute('data-wiz-field');
+      var isStructural = key === 'reply_type' || key === 'ai_enabled';
+      var update = function () {
+        syncWizardFields(scope, w);
+        if (key === 'reply_content') updateReplyBytesHint(scope, w);
+      };
+      el.addEventListener('input', update);
+      el.addEventListener('change', function () {
+        syncWizardFields(scope, w);
+        if (key === 'reply_type' && w.data.reply_type === 'textcard') w.data.ai_enabled = false;
+        if (isStructural) {
+          w.error = '';
+          rerender();
+          return;
+        }
+        if (key === 'reply_content') updateReplyBytesHint(scope, w);
+      });
+      if (key === 'reply_content' || key === 'reply_title' || key === 'reply_description') {
+        el.addEventListener('focus', function () { w.lastFieldKey = key; });
+      }
+    });
+    updateReplyBytesHint(scope, w);
+  }
+
+  /**
+   * 更新回复内容的字符与字节计数，超过企业微信上限时标红。
+   * 参数：scope 为向导容器；w 为向导状态。
+   * 返回值：无。
+   */
+  function updateReplyBytesHint(scope, w) {
+    var hint = scope.querySelector('#ar-wiz-reply-hint');
+    if (!hint) return;
+    var content = String(w.data.reply_content || '');
+    var bytes = utf8Bytes(content);
+    var limit = w.data.reply_type === 'markdown' ? MAX_REPLY_BYTES.markdown : MAX_REPLY_BYTES.text;
+    hint.textContent = content.length + ' 个字符 / ' + bytes + ' 字节（上限 ' + limit + ' 字节）';
+    hint.style.color = bytes > limit ? 'var(--danger)' : '';
+  }
+
+  /**
+   * 校验向导中指定步骤的输入。
+   * 参数：w 为向导状态；step 为步骤编号；返回值：错误提示文本（通过返回空串）。
+   */
+  function validateWizardStep(w, step) {
+    var d = w.data;
+    if (step === 2) {
+      if (d.match_type !== 'all') {
+        var kws = parseKeywords(d.keywordsText);
+        if (kws.length === 0) return d.match_type === 'regex' ? '请至少填写一个正则表达式（每行一个）。' : '请至少填写一个关键词（每行一个）。';
+        if (kws.length > MAX_KEYWORDS) return '每条规则最多填写 ' + MAX_KEYWORDS + ' 个关键词或表达式。';
+      }
+    }
+    if (step === 3) {
+      if (d.reply_type === 'textcard') {
+        if (!String(d.reply_title || '').trim() || !String(d.reply_url || '').trim()) return '链接卡片需要填写卡片标题和跳转链接。';
+        if (!/^https?:\/\//i.test(String(d.reply_url || '').trim())) return '链接卡片的跳转链接必须以 http:// 或 https:// 开头。';
+      } else {
+        if (!String(d.reply_content || '').trim()) return '请填写回复内容，否则命中后没有东西可以发出去。';
+        var limit = d.reply_type === 'markdown' ? MAX_REPLY_BYTES.markdown : MAX_REPLY_BYTES.text;
+        if (utf8Bytes(d.reply_content) > limit) return '回复内容过长，超过企业微信长度限制（文本 2048 字节，Markdown 4096 字节）。';
+      }
+    }
+    if (step === 4) {
+      var cooldown = Number(d.cooldown_sec);
+      if (String(d.cooldown_sec).trim() === '' || isNaN(cooldown) || cooldown < 0 || cooldown > 3600 || Math.floor(cooldown) !== cooldown) return '冷却时间应为 0～3600 的整数秒。';
+      var priority = Number(d.priority);
+      if (String(d.priority).trim() === '' || isNaN(priority) || priority < 0 || priority > 10000 || Math.floor(priority) !== priority) return '优先级应为 0～10000 的整数。';
+      if (d.ai_enabled && d.reply_type !== 'textcard') {
+        var ctxNum = Number(d.ai_context_messages);
+        if (String(d.ai_context_messages).trim() === '' || isNaN(ctxNum) || ctxNum < 0 || ctxNum > 20 || Math.floor(ctxNum) !== ctxNum) return 'AI 携带的近期消息条数应为 0～20 的整数。';
+        if (utf8Bytes(d.ai_fallback_reply) > 2048) return 'AI 备用回复超过企业微信文本长度上限（最多 2048 字节）。';
+      }
+    }
+    return '';
+  }
+
+  /**
+   * 组装提交给后端的规则 payload。
+   * 参数：w 为向导状态。
+   * 返回值：规则请求体对象。
+   */
+  function buildRulePayload(w) {
+    var d = w.data;
+    var keywords = d.match_type === 'all' ? [] : parseKeywords(d.keywordsText);
+    var isCard = d.reply_type === 'textcard';
+    return {
+      name: String(d.name || '').trim() || suggestRuleName(d),
+      enabled: !!d.enabled,
+      priority: Number(d.priority),
+      match_type: d.match_type || 'contains',
+      trigger_type: d.trigger_type || 'text',
+      case_insensitive: !!d.case_insensitive,
+      keywords: keywords,
+      forward_webhook: !!d.forward_webhook,
+      reply_type: d.reply_type || 'text',
+      reply_content: d.reply_content || '',
+      reply_title: isCard ? String(d.reply_title || '').trim() : '',
+      reply_description: isCard ? String(d.reply_description || '').trim() : '',
+      reply_url: isCard ? String(d.reply_url || '').trim() : '',
+      reply_btntxt: isCard ? String(d.reply_btntxt || '').trim() : '',
+      cooldown_sec: Number(d.cooldown_sec),
+      ai: {
+        enabled: !isCard && !!d.ai_enabled,
+        system_prompt: String(d.ai_system_prompt || '').trim(),
+        knowledge_text: String(d.ai_knowledge_text || '').trim(),
+        context_messages: Number(d.ai_context_messages),
+        fallback_reply: String(d.ai_fallback_reply || '').trim()
+      }
+    };
+  }
+
+  /**
+   * 挂载自动回复页面（列表或向导）。
+   * 参数：view 为页面容器；ctx 为宿主提供的工具集合（api/esc/icon/toast/state 等）。
+   * 返回值：Promise，渲染完成后结束。
+   */
+  async function mount(view, ctx) {
+    var esc = ctx.esc;
+    var icon = ctx.icon;
+    var api = ctx.api;
+    var toast = ctx.toast;
+    var st = ctx.state.autoReply;
+    if (!st.testMsgType) st.testMsgType = 'text';
+
+    view.innerHTML = ctx.loadingHTML();
+    var bots = [];
+    try {
+      var rb = await api('/api/admin/bots');
+      bots = rb.bots || [];
+    } catch (e) {
+      console.error('加载机器人列表失败', e);
+      view.innerHTML = ctx.errorHTML(e.message);
+      return;
+    }
+    if (!bots.length) {
+      view.innerHTML = '<div class="card"><div class="empty-state"><div class="empty-icon">' + icon('wizard', 22) + '</div><h3>还没有可用机器人</h3><p>请先到「机器人」页面添加并验证一个企业微信自建应用，再回来配置自动回复。</p><div class="mt-16"><a class="btn btn-primary" href="/bots" data-link>去添加机器人</a></div></div></div>';
+      return;
+    }
+    var qBot = parseInt(ctx.queryParam('bot') || '0', 10) || 0;
+    if (qBot) st.botId = qBot;
+    var bot = bots.find(function (b) { return b.id === st.botId; }) || bots[0];
+    st.botId = bot.id;
+
+    var rules = [];
+    var settings = { enabled: true, quiet_start: '', quiet_end: '', max_replies_per_hour_per_sender: 20 };
+    try {
+      var results = await Promise.all([
+        api('/api/admin/bots/' + bot.id + '/keywords'),
+        api('/api/admin/bots/' + bot.id + '/auto-reply-settings')
+      ]);
+      rules = results[0].rules || [];
+      if (results[1].settings) settings = results[1].settings;
+    } catch (e) {
+      console.error('加载自动回复数据失败', e);
+      view.innerHTML = ctx.errorHTML(e.message);
+      return;
+    }
+
+    // 同一个页面内切换“规则列表”和“规则向导”，避免弹窗长表单。
+    var goList = function () {
+      st.mode = 'list';
+      st.wizard = null;
+      return mount(view, ctx);
+    };
+    var goWizard = function (rule, templateKey) {
+      st.mode = 'wizard';
+      st.wizard = makeWizard(bot.id, rule, templateKey);
+      renderWizard();
+      var title = view.querySelector('#ar-wiz-title');
+      if (title) title.focus();
+    };
+    var startWizardForRule = function (rule) {
+      st.mode = 'wizard';
+      st.wizard = makeWizard(bot.id, rule, null);
+      renderWizard();
+    };
+
+    /**
+     * 渲染规则列表页：先解释作用与工作流程，再展示可折叠总设置、规则列表和匹配测试。
+     * 参数：无；返回值：无。
+     */
+    function renderList() {
+      var botSelect = '<label class="small muted ar-bot-pick" for="ar-bot-select">当前机器人 <select class="select" id="ar-bot-select">' +
+        bots.map(function (b) {
+          return '<option value="' + b.id + '"' + (b.id === bot.id ? ' selected' : '') + '>' + esc(b.name) + '（/' + esc(b.route_suffix) + '）</option>';
+        }).join('') + '</select></label>';
+
+      var settingsSummary = '自动回复总设置：' + (settings.enabled ? '已启用' : '已停用') +
+        (settings.quiet_start && settings.quiet_end ? ' · 静默 ' + settings.quiet_start + '–' + settings.quiet_end : ' · 不设静默时段') +
+        ' · 每位发送者每小时最多 ' + (Number(settings.max_replies_per_hour_per_sender) === 0 ? '不限' : esc(settings.max_replies_per_hour_per_sender)) + ' 条';
+
+      var settingsHTML =
+        '<details class="int-details ar-settings"' + (st.settingsOpen ? ' open' : '') + '>' +
+        '<summary>' + esc(settingsSummary) + '（点开调整）</summary>' +
+        '<div class="int-details-body">' +
+        '<p class="hint">这些设置只对当前机器人生效。静默时段内不自动回复，但消息仍会存档并转发给后端；单人上限填 0 表示不限制。</p>' +
+        '<div class="form-grid">' +
+        '<div class="field"><label>总开关</label><label class="switch"><input type="checkbox" id="ar-enabled"' + (settings.enabled ? ' checked' : '') + '><span class="switch-track"></span><span>启用自动回复</span></label><p class="hint">关闭后所有规则暂时不生效，规则配置会保留。</p></div>' +
+        '<div class="field"><label for="ar-max">每位发送者每小时最多回复条数（0 表示不限制）</label><input class="input mono" id="ar-max" inputmode="numeric" value="' + esc(settings.max_replies_per_hour_per_sender) + '"><p class="hint">防止同一个人连续刷屏。</p></div>' +
+        '</div>' +
+        '<div class="form-grid">' +
+        '<div class="field"><label for="ar-quiet-start">静默开始时间（可选）</label><input class="input mono" id="ar-quiet-start" placeholder="例如 23:00" value="' + esc(settings.quiet_start || '') + '"><p class="hint">留空表示不启用静默时段。</p></div>' +
+        '<div class="field"><label for="ar-quiet-end">静默结束时间（可选）</label><input class="input mono" id="ar-quiet-end" placeholder="例如 07:00" value="' + esc(settings.quiet_end || '') + '"><p class="hint">通常和开始时间成对填写，例如 23:00 到 07:00。</p></div>' +
+        '</div>' +
+        '<div class="form-actions"><button class="btn btn-soft" type="button" id="ar-save-settings">保存总设置</button></div>' +
+        '</div></details>';
+
+      var rulesHTML = '';
+      if (rules.length === 0) {
+        rulesHTML = '<div class="ar-empty">' +
+          '<h3>还没有自动回复规则</h3>' +
+          '<p>可以从下面的常用模板开始，系统会填入示例，再一步一步带你确认；也可以从空白规则开始自己填。</p>' +
+          '<div class="ar-starter-grid">' +
+          STARTERS.map(function (s) {
+            return '<button type="button" class="ar-starter" data-ar-starter="' + s.key + '"><strong>' + esc(s.title) + '</strong><p>' + esc(s.desc) + '</p><em>' + esc(s.example) + ' →</em></button>';
+          }).join('') +
+          '<button type="button" class="ar-starter is-custom" data-ar-starter="custom"><strong>从头开始写一条</strong><p>不用模板，按向导一步步选择触发方式、填写关键词和回复内容。</p><em>空白规则 →</em></button>' +
+          '</div></div>';
+      } else {
+        var rows = rules.map(function (r, idx) {
+          var kws = r.match_type === 'all'
+            ? '<span class="tag-chip">任意消息</span>'
+            : (r.keywords || []).map(function (k) { return '<span class="tag-chip">' + esc(k) + '</span>'; }).join('');
+          var meta = esc(MATCH_LABELS[r.match_type] || r.match_type) + ' · ' + esc(TRIGGER_LABELS[r.trigger_type || 'text'] || '仅文字消息');
+          if (r.match_type !== 'regex' && r.match_type !== 'all') meta += r.case_insensitive ? ' · 忽略大小写' : ' · 区分大小写';
+          meta += ' · 冷却 ' + esc(r.cooldown_sec) + ' 秒';
+          if (r.forward_webhook === false) meta += ' · <span class="ar-warn-text">命中后不转发后端</span>';
+          if (r.ai && r.ai.enabled) meta += ' · <span class="badge accent">AI 生成回复</span>';
+          var statHTML = '<div class="small">命中 ' + (r.hit_count || 0) + ' 次</div>';
+          if (r.last_hit_at) statHTML += '<div class="small muted">' + esc(ctx.fmtShort(r.last_hit_at)) + '</div>';
+          if (r.last_reply_status === 'failed') statHTML += '<div class="small ar-danger-text">最近回复失败</div>';
+          else if (r.last_reply_status === 'sent') statHTML += '<div class="small ar-ok-text">最近回复成功</div>';
+          if (r.last_error) statHTML += '<div class="cell-ellipsis small muted" title="' + esc(r.last_error) + '">' + esc(r.last_error) + '</div>';
+          var moveBtns = '<button class="btn btn-ghost btn-sm" type="button" data-rule-move-up="' + idx + '"' + (idx === 0 ? ' disabled' : '') + ' title="上移（更先匹配）">↑</button>' +
+            '<button class="btn btn-ghost btn-sm" type="button" data-rule-move-down="' + idx + '"' + (idx === rules.length - 1 ? ' disabled' : '') + ' title="下移（更后匹配）">↓</button>';
+          return '<tr>' +
+            '<td class="td-nowrap"><span class="badge">' + esc(r.priority) + '</span><div class="mt-8" style="display:flex;gap:4px">' + moveBtns + '</div></td>' +
+            '<td><label class="switch" title="启用或停用这条规则"><input type="checkbox" data-rule-toggle="' + r.id + '"' + (r.enabled ? ' checked' : '') + '><span class="switch-track"></span></label></td>' +
+            '<td><strong>' + esc(r.name) + '</strong><div class="small muted">' + meta + '</div></td>' +
+            '<td><div class="tag-list">' + kws + '</div><div class="small muted mt-8">' + esc(ruleWhenText(r)) + '</div></td>' +
+            '<td><div class="small muted">' + esc(REPLY_LABELS[r.reply_type] || r.reply_type) + '</div><div class="cell-ellipsis rule-reply" title="' + esc(ruleReplySummary(r)) + '">' + esc(ruleReplySummary(r)) + '</div></td>' +
+            '<td>' + statHTML + '</td>' +
+            '<td class="td-nowrap"><button class="btn btn-ghost btn-sm" type="button" data-rule-edit="' + r.id + '">编辑</button> ' +
+            '<button class="btn btn-ghost btn-sm" type="button" data-rule-dup="' + r.id + '">复制</button> ' +
+            '<button class="btn btn-danger btn-sm" type="button" data-rule-delete="' + r.id + '">删除</button></td>' +
+            '</tr>';
+        }).join('');
+        rulesHTML = '<div class="table-wrap"><table><thead><tr><th>顺序</th><th>启用</th><th>规则</th><th>触发条件</th><th>回复内容</th><th>命中情况</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+      }
+
+      var testMsgType = st.testMsgType || 'text';
+      view.innerHTML =
+        '<section class="int-page ar-page" aria-label="自动回复">' +
+        '<div class="int-page-head"><div><h1>自动回复</h1>' +
+        '<p class="int-lead">当有人在微信里给机器人发消息时，消息中转站可以按你设定的规则自动回一句话。自动回复不会取代消息存档，默认也不会影响后端 Webhook 转发。</p></div>' +
+        '<div class="flex gap-8 wrap">' + botSelect +
+        '<button class="btn btn-primary" type="button" id="ar-add">' + icon('plus', 16) + '添加自动回复规则</button></div></div>' +
+
+        '<div class="card ar-howto">' +
+        '<div class="card-head"><div><h3 class="card-title">它是怎么工作的</h3><p class="card-sub">记住这三步就够了：先收到消息，再按顺序找规则，最后自动回一条。</p></div>' +
+        '<span class="badge">' + (settings.enabled ? '自动回复已启用' : '自动回复已停用') + '</span></div>' +
+        '<ol class="ar-flow">' +
+        '<li class="ar-flow-item"><span class="ar-flow-num">1</span><div><strong>收到微信消息</strong><p>有人给机器人发文字或图片，消息会先存档到「消息记录」。</p></div></li>' +
+        '<li class="ar-flow-item"><span class="ar-flow-num">2</span><div><strong>按顺序匹配规则</strong><p>规则从上到下依次检查，第一条命中的规则生效；同一发送者在冷却时间内重复命中只回复一次。</p></div></li>' +
+        '<li class="ar-flow-item"><span class="ar-flow-num">3</span><div><strong>自动回复并继续转发</strong><p>按规则回复给对方；默认仍会把原消息转发给你的后端 Webhook，可在规则里关闭转发。</p></div></li>' +
+        '</ol>' +
+        settingsHTML +
+        '</div>' +
+
+        '<div class="card ar-rules-card">' +
+        '<div class="card-head"><div><h3 class="card-title">自动回复规则</h3><p class="card-sub">优先级数字越小越先匹配，也可以用左右上移 / 下移调整顺序；第一条命中即停止。</p></div>' +
+        '<div class="flex gap-8 wrap"><span class="badge">共 ' + rules.length + ' 条</span>' +
+        (rules.length ? '<button class="btn btn-soft btn-sm" type="button" id="ar-add-inline">' + icon('plus', 14) + '添加规则</button>' : '') + '</div></div>' +
+        rulesHTML +
+        '</div>' +
+
+        '<details class="int-details ar-test"' + (st.testOpen ? ' open' : '') + '>' +
+        '<summary>试一条消息，看看会命中哪条规则（不会真的发送）</summary>' +
+        '<div class="int-details-body">' +
+        '<p class="hint">输入一条文本或模拟图片消息，只会检查已有的启用规则，不会真的发消息，也不影响冷却与统计。</p>' +
+        '<div class="copy-row"><select class="select" id="ar-test-msgtype" style="max-width:130px"><option value="text"' + (testMsgType === 'text' ? ' selected' : '') + '>文本消息</option><option value="image"' + (testMsgType === 'image' ? ' selected' : '') + '>图片消息</option></select>' +
+        '<input class="input" id="ar-test-text" placeholder="例如：帮助" value="' + esc(st.testText || '') + '"><button class="btn btn-soft" type="button" id="ar-test-btn">测试匹配</button></div>' +
+        '<p class="hint">提示：推送到微信端时不支持显示 Markdown，回复建议使用纯文本与换行排版。</p>' +
+        '<div id="ar-test-result" class="mt-12"></div>' +
+        '</div></details>' +
+        '</section>';
+
+      var sel = view.querySelector('#ar-bot-select');
+      if (sel) {
+        sel.addEventListener('change', function () {
+          st.botId = Number(sel.value);
+          st.mode = 'list';
+          st.wizard = null;
+          mount(view, ctx);
+        });
+      }
+      var settingsDetails = view.querySelector('.ar-settings');
+      if (settingsDetails) settingsDetails.addEventListener('toggle', function () { st.settingsOpen = settingsDetails.open; });
+      var testDetails = view.querySelector('.ar-test');
+      if (testDetails) testDetails.addEventListener('toggle', function () { st.testOpen = testDetails.open; });
+
+      var saveSettingsBtn = view.querySelector('#ar-save-settings');
+      if (saveSettingsBtn) {
+        saveSettingsBtn.addEventListener('click', async function () {
+          var maxRaw = view.querySelector('#ar-max').value.trim();
+          var maxVal = Number(maxRaw);
+          if (maxRaw === '' || isNaN(maxVal) || maxVal < 0 || maxVal > 1000 || Math.floor(maxVal) !== maxVal) {
+            toast('单人每小时上限应为 0～1000 的整数（0 表示不限制）', 'warn');
+            return;
+          }
+          saveSettingsBtn.disabled = true;
+          try {
+            await api('/api/admin/bots/' + bot.id + '/auto-reply-settings', {
+              method: 'PUT',
+              body: {
+                enabled: view.querySelector('#ar-enabled').checked,
+                quiet_start: view.querySelector('#ar-quiet-start').value.trim(),
+                quiet_end: view.querySelector('#ar-quiet-end').value.trim(),
+                max_replies_per_hour_per_sender: maxVal
+              }
+            });
+            toast('自动回复总设置已保存', 'ok');
+            mount(view, ctx);
+          } catch (e) {
+            console.error('保存自动回复总设置失败', e);
+            toast(e.message, 'err');
+            saveSettingsBtn.disabled = false;
+          }
+        });
+      }
+
+      var addBtns = [view.querySelector('#ar-add'), view.querySelector('#ar-add-inline')];
+      addBtns.forEach(function (btn) {
+        if (!btn) return;
+        btn.addEventListener('click', function () { goWizard(null, null); });
+      });
+      view.querySelectorAll('[data-ar-starter]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var key = btn.getAttribute('data-ar-starter');
+          goWizard(null, key === 'custom' ? null : key);
+        });
+      });
+
+      var testInput = view.querySelector('#ar-test-text');
+      var testMsgTypeEl = view.querySelector('#ar-test-msgtype');
+      var testBtn = view.querySelector('#ar-test-btn');
+      if (testBtn && testInput && testMsgTypeEl) {
+        testBtn.addEventListener('click', async function () {
+          var msgTypeVal = testMsgTypeEl.value;
+          var text = testInput.value.trim();
+          if (!text && msgTypeVal !== 'image') { toast('请先输入要测试的文本', 'warn'); return; }
+          st.testText = testInput.value;
+          st.testMsgType = msgTypeVal;
+          testBtn.disabled = true;
+          try {
+            var res = await api('/api/admin/bots/' + bot.id + '/keywords/test', { method: 'POST', body: { text: text, msg_type: msgTypeVal } });
+            ctx.renderRuleTestResult(view.querySelector('#ar-test-result'), res);
+          } catch (e) {
+            console.error('测试自动回复规则失败', e);
+            toast(e.message, 'err');
+          } finally {
+            testBtn.disabled = false;
+          }
+        });
+        testInput.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') { e.preventDefault(); testBtn.click(); }
+        });
+      }
+
+      view.querySelectorAll('[data-rule-edit]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var id = Number(btn.getAttribute('data-rule-edit'));
+          var target = rules.find(function (x) { return x.id === id; });
+          if (target) startWizardForRule(target);
+        });
+      });
+      view.querySelectorAll('[data-rule-toggle]').forEach(function (input) {
+        input.addEventListener('change', async function () {
+          var id = Number(input.getAttribute('data-rule-toggle'));
+          input.disabled = true;
+          try {
+            await api('/api/admin/keywords/' + id, { method: 'PUT', body: { enabled: input.checked } });
+            toast(input.checked ? '规则已启用' : '规则已停用', 'ok');
+            mount(view, ctx);
+          } catch (e) {
+            console.error('切换规则启用状态失败', e);
+            input.checked = !input.checked;
+            input.disabled = false;
+            toast(e.message, 'err');
+          }
+        });
+      });
+      view.querySelectorAll('[data-rule-dup]').forEach(function (btn) {
+        btn.addEventListener('click', async function () {
+          var id = Number(btn.getAttribute('data-rule-dup'));
+          btn.disabled = true;
+          try {
+            await api('/api/admin/keywords/' + id + '/duplicate', { method: 'POST' });
+            toast('规则已复制（新规则名称带「副本」）', 'ok');
+            mount(view, ctx);
+          } catch (e) {
+            console.error('复制规则失败', e);
+            toast(e.message, 'err');
+            btn.disabled = false;
+          }
+        });
+      });
+      // 上移 / 下移：只交换两条规则的优先级数值，保持整数优先级且不小于 0。
+      view.querySelectorAll('[data-rule-move-up], [data-rule-move-down]').forEach(function (btn) {
+        btn.addEventListener('click', async function () {
+          var up = btn.hasAttribute('data-rule-move-up');
+          var idx = Number(btn.getAttribute(up ? 'data-rule-move-up' : 'data-rule-move-down'));
+          var otherIdx = up ? idx - 1 : idx + 1;
+          if (otherIdx < 0 || otherIdx >= rules.length) return;
+          var a = rules[idx];
+          var b = rules[otherIdx];
+          var pa = a.priority;
+          var pb = b.priority;
+          var updates = [];
+          if (up) {
+            if (pa > pb) updates.push([a.id, pb], [b.id, pa]);
+            else if (pb > 0) updates.push([a.id, pb - 1], [b.id, pb]);
+            else updates.push([a.id, 0], [b.id, 1]);
+          } else {
+            if (pa < pb) updates.push([a.id, pb], [b.id, pa]);
+            else updates.push([a.id, pb + 1]);
+          }
+          btn.disabled = true;
+          try {
+            for (var i = 0; i < updates.length; i++) {
+              await api('/api/admin/keywords/' + updates[i][0], { method: 'PUT', body: { priority: updates[i][1] } });
+            }
+            mount(view, ctx);
+          } catch (e) {
+            console.error('调整规则顺序失败', e);
+            toast(e.message, 'err');
+            btn.disabled = false;
+          }
+        });
+      });
+      view.querySelectorAll('[data-rule-delete]').forEach(function (btn) {
+        btn.addEventListener('click', async function () {
+          var id = Number(btn.getAttribute('data-rule-delete'));
+          var target = rules.find(function (x) { return x.id === id; });
+          if (!target) return;
+          var ok = await ctx.confirmDialog({ title: '删除规则「' + target.name + '」？', message: '删除后命中的消息不再自动回复，历史消息记录不受影响。', confirmText: '删除规则', danger: true });
+          if (!ok) return;
+          try {
+            await api('/api/admin/keywords/' + id, { method: 'DELETE' });
+            toast('规则已删除', 'ok');
+            mount(view, ctx);
+          } catch (e) {
+            console.error('删除规则失败', e);
+            toast(e.message, 'err');
+          }
+        });
+      });
+    }
+
+    /**
+     * 渲染向导当前步骤。每一步只展示与当前决定相关的内容，并保留数据到 state 中。
+     * 参数：无；返回值：无。
+     */
+    function renderWizard() {
+      var w = st.wizard;
+      if (!w) { goList(); return; }
+      var step = w.step;
+      var progressHTML = '<ol class="int-progress ar-wizard-progress" aria-label="规则配置进度">' + WIZARD_STEPS.map(function (label, i) {
+        var n = i + 1;
+        var done = n < step || n < w.maxStep;
+        var cls = 'int-progress-step' + (n === step ? ' is-current' : (done ? ' is-done' : ''));
+        var clickable = n <= w.maxStep;
+        return '<li class="' + cls + '"' + (n === step ? ' aria-current="step"' : '') + '><button type="button" class="int-progress-btn" data-wiz-step="' + n + '"' + (clickable ? '' : ' disabled') + ' title="' + (clickable ? '跳到第 ' + n + ' 步' : '先完成前面的步骤') + '">' +
+          '<span class="int-progress-num">' + (done && n !== step ? icon('check', 12) : String(n)) + '</span><span class="int-progress-label">' + esc(label) + '</span></button></li>';
+      }).join('') + '</ol>';
+
+      var noticeHTML = '';
+      if (w.error) {
+        noticeHTML = '<div class="int-result is-danger" role="alert"><strong>还不能继续</strong><p>' + esc(w.error) + '</p></div>';
+      } else if (w.notice) {
+        noticeHTML = '<div class="int-result is-info"><p>' + esc(w.notice) + '</p></div>';
+      }
+
+      view.innerHTML =
+        '<section class="int-page ar-page" aria-label="添加自动回复规则">' +
+        '<div class="int-page-head"><div><h1 id="ar-wiz-title" tabindex="-1">' + (w.isEdit ? '编辑自动回复规则' : '添加自动回复规则') + '</h1>' +
+        '<p class="int-lead">机器人「' + esc(bot.name) + '」· 一次只做一步，跟着选完 4 步就能保存。不确定的地方保持默认即可。</p></div>' +
+        '<button class="btn btn-quiet btn-sm" type="button" id="ar-wiz-back">返回规则列表</button></div>' +
+        progressHTML +
+        '<div class="card int-focus ar-wizard-card">' +
+        '<div class="int-eyebrow">第 ' + step + ' 步，共 4 步 · ' + esc(WIZARD_STEPS[step - 1]) + '</div>' +
+        wizardStepBody(step, w, bot) +
+        noticeHTML +
+        '<div class="int-actions">' +
+        (step > 1 ? '<button class="btn btn-ghost" type="button" id="ar-wiz-prev">' + icon('arrowLeft', 15) + '上一步</button>' : '<span></span>') +
+        '<span class="int-spacer"></span>' +
+        (step < 4
+          ? '<button class="btn btn-primary btn-lg" type="button" id="ar-wiz-next">下一步 ' + icon('arrowRight', 16) + '</button>'
+          : '<button class="btn btn-primary btn-lg" type="button" id="ar-wiz-save"' + (w.busy ? ' disabled' : '') + '>' + icon('check', 16) + (w.busy ? '保存中…' : (w.isEdit ? '保存修改' : '保存规则')) + '</button>') +
+        '</div></div></section>';
+
+      var card = view.querySelector('.ar-wizard-card');
+      bindWizardFieldEvents(card, w, renderWizard);
+
+      // 第一步：点击匹配方式卡片即选中，不需要额外下拉框。
+      card.querySelectorAll('[data-wiz-match]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          syncWizardFields(card, w);
+          w.data.match_type = btn.getAttribute('data-wiz-match');
+          w.error = '';
+          w.notice = '';
+          renderWizard();
+        });
+      });
+
+      // 第三步：套用回复模板。
+      card.querySelectorAll('[data-wiz-template]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          syncWizardFields(card, w);
+          var key = btn.getAttribute('data-wiz-template');
+          if (REPLY_TEMPLATES[key]) {
+            applyReplyTemplate(w.data, REPLY_TEMPLATES[key]);
+            w.error = '';
+            toast('已套用回复模板，可以继续修改内容', 'ok');
+            renderWizard();
+          }
+        });
+      });
+
+      // 第三步：插入模板变量到最近聚焦的回复输入框。
+      card.querySelectorAll('[data-wiz-var]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          syncWizardFields(card, w);
+          var token = btn.getAttribute('data-wiz-var');
+          var key = w.lastFieldKey || 'reply_content';
+          var el = card.querySelector('[data-wiz-field="' + key + '"]');
+          if (!el) { key = 'reply_content'; el = card.querySelector('[data-wiz-field="reply_content"]'); }
+          if (!el) return;
+          var start = el.selectionStart != null ? el.selectionStart : el.value.length;
+          var end = el.selectionEnd != null ? el.selectionEnd : el.value.length;
+          el.value = el.value.slice(0, start) + token + el.value.slice(end);
+          el.focus();
+          if (el.selectionStart != null) el.selectionStart = el.selectionEnd = start + token.length;
+          w.data[key] = el.value;
+          updateReplyBytesHint(card, w);
+        });
+      });
+
+      // 进度条只允许回到已经走过的步骤，避免跳过必填内容。
+      card.querySelectorAll('[data-wiz-step]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          if (btn.disabled) return;
+          var n = Number(btn.getAttribute('data-wiz-step'));
+          if (!n || n === w.step) return;
+          syncWizardFields(card, w);
+          w.step = n;
+          w.error = '';
+          w.notice = '';
+          renderWizard();
+        });
+      });
+
+      var prevBtn = view.querySelector('#ar-wiz-prev');
+      if (prevBtn) {
+        prevBtn.addEventListener('click', function () {
+          syncWizardFields(card, w);
+          if (w.step > 1) w.step--;
+          w.error = '';
+          w.notice = '';
+          renderWizard();
+        });
+      }
+      var nextBtn = view.querySelector('#ar-wiz-next');
+      if (nextBtn) {
+        nextBtn.addEventListener('click', function () {
+          syncWizardFields(card, w);
+          var err = validateWizardStep(w, w.step);
+          if (err) { w.error = err; w.notice = ''; renderWizard(); return; }
+          w.error = '';
+          w.notice = '';
+          if (w.step < 4) {
+            w.step++;
+            if (w.step > w.maxStep) w.maxStep = w.step;
+            if (w.step === 4 && !String(w.data.name || '').trim()) w.data.name = suggestRuleName(w.data);
+          }
+          renderWizard();
+          var title = view.querySelector('#ar-wiz-title');
+          if (title) title.focus();
+        });
+      }
+      var saveBtn = view.querySelector('#ar-wiz-save');
+      if (saveBtn) {
+        saveBtn.addEventListener('click', async function () {
+          syncWizardFields(card, w);
+          for (var s = 2; s <= 4; s++) {
+            var err = validateWizardStep(w, s);
+            if (err) {
+              w.step = s;
+              w.error = err;
+              w.notice = '';
+              renderWizard();
+              return;
+            }
+          }
+          if (!String(w.data.name || '').trim()) w.data.name = suggestRuleName(w.data);
+          w.busy = true;
+          w.error = '';
+          saveBtn.disabled = true;
+          try {
+            var payload = buildRulePayload(w);
+            if (w.isEdit) {
+              await api('/api/admin/keywords/' + w.ruleId, { method: 'PUT', body: payload });
+              toast('规则已更新', 'ok');
+            } else {
+              await api('/api/admin/bots/' + bot.id + '/keywords', { method: 'POST', body: payload });
+              toast('规则已创建', 'ok');
+            }
+            st.mode = 'list';
+            st.wizard = null;
+            mount(view, ctx);
+          } catch (e) {
+            console.error('保存自动回复规则失败', e);
+            w.busy = false;
+            w.error = e.message || '保存失败，请稍后重试';
+            toast(w.error, 'err');
+            renderWizard();
+          }
+        });
+      }
+      var backBtn = view.querySelector('#ar-wiz-back');
+      if (backBtn) {
+        backBtn.addEventListener('click', async function () {
+          syncWizardFields(card, w);
+          var dirty = JSON.stringify(w.data) !== w.snapshot;
+          if (dirty) {
+            var ok = await ctx.confirmDialog({ title: '放弃正在编辑的规则？', message: '还没保存的内容不会保留。', confirmText: '放弃编辑', danger: true });
+            if (!ok) return;
+          }
+          goList();
+        });
+      }
+    }
+
+    /**
+     * 生成向导某一步的主体 HTML。
+     * 参数：step 为步骤编号；w 为向导状态；bot 为当前机器人。
+     * 返回值：HTML 字符串。
+     */
+    function wizardStepBody(step, w, bot) {
+      var d = w.data;
+      if (step === 1) {
+        var choices = MATCH_CHOICES.map(function (c) {
+          var selected = d.match_type === c.value;
+          return '<button type="button" class="ar-choice' + (selected ? ' is-selected' : '') + '" data-wiz-match="' + c.value + '" role="radio" aria-checked="' + (selected ? 'true' : 'false') + '">' +
+            '<strong>' + esc(c.title) + '</strong><p>' + esc(c.desc) + '</p><em>例如：' + esc(c.example) + '</em></button>';
+        }).join('');
+        return '<h2>这条规则什么时候回复？</h2>' +
+          '<p class="int-desc">先决定怎样才算“命中”。不确定就选第一个「消息里出现关键词」，选好后点下一步。</p>' +
+          '<div class="ar-choice-grid" role="radiogroup" aria-label="匹配方式">' + choices + '</div>';
+      }
+      if (step === 2) {
+        var matchLabel = MATCH_LABELS[d.match_type] || d.match_type;
+        var isAll = d.match_type === 'all';
+        var kwBlock = '';
+        if (isAll) {
+          kwBlock = '<div class="int-result is-info"><strong>不需要填写关键词</strong><p>上一步选了「任何消息都回复」，所以任何符合消息类型的消息都会命中。建议把这条规则的优先级数字调大一些，放在其他规则后面。</p></div>';
+        } else {
+          var isRegex = d.match_type === 'regex';
+          var label = (isRegex ? '正则表达式' : '触发关键词') + '（每行一个，最多 ' + MAX_KEYWORDS + ' 个）';
+          var placeholder = isRegex ? '例如：订单(\\d+)' : (d.match_type === 'exact' ? '例如：收到\n好的\nok' : (d.match_type === 'prefix' ? '例如：查询\n状态' : '例如：帮助\nhelp\n菜单'));
+          var hint = isRegex
+            ? '使用 Go RE2 语法（线性时间，支持捕获组）；每行一个，单个不超过 300 字节。不懂正则可以先返回上一步换「包含关键词」。'
+            : (d.match_type === 'exact' ? '只有对方整条消息和其中一个关键词完全一致才会命中；不区分多余空格和标点。' : (d.match_type === 'prefix' ? '对方消息以其中一个关键词开头就会命中。' : '只要对方消息里包含其中一个关键词就会命中，不要求整句相同。'));
+          kwBlock =
+            '<div class="field"><label for="ar-wiz-keywords">' + esc(label) + '</label>' +
+            '<textarea class="textarea mono" id="ar-wiz-keywords" data-wiz-field="keywordsText" rows="4" placeholder="' + esc(placeholder) + '">' + esc(d.keywordsText || '') + '</textarea>' +
+            '<p class="hint">' + esc(hint) + '</p></div>' +
+            (isRegex ? '' : '<div class="field"><label class="switch"><input type="checkbox" data-wiz-field="case_insensitive"' + (d.case_insensitive ? ' checked' : '') + '><span class="switch-track"></span><span>忽略英文大小写</span></label><p class="hint">开启后，填「help」也能命中「HELP」。</p></div>');
+        }
+        return '<h2>什么消息算命中？</h2>' +
+          '<p class="int-desc">当前匹配方式是「' + esc(matchLabel) + '」。' + esc(isAll ? '不需要关键词，只确认要检查哪种消息。' : '把能触发回复的字词填进去。') + '</p>' +
+          kwBlock +
+          '<div class="field"><label for="ar-wiz-trigger">什么时候检查这条规则？</label>' +
+          '<select class="select" id="ar-wiz-trigger" data-wiz-field="trigger_type">' +
+          ['text', 'image', 'any'].map(function (v) { return '<option value="' + v + '"' + ((d.trigger_type || 'text') === v ? ' selected' : '') + '>' + esc(TRIGGER_LABELS[v]) + '</option>'; }).join('') +
+          '</select><p class="hint">通常保持「仅文字消息」。如果选图片消息，关键词匹配会把图片当作「[图片]」来处理。</p></div>';
+      }
+      if (step === 3) {
+        var replyType = d.reply_type || 'text';
+        var isCard = replyType === 'textcard';
+        var templateBtns = Object.keys(REPLY_TEMPLATES).map(function (key) {
+          return '<button type="button" class="btn btn-ghost btn-sm" data-wiz-template="' + key + '">' + esc(REPLY_TEMPLATES[key].name) + '</button>';
+        }).join('');
+        var varTokens = ['{{content}}', '{{sender}}', '{{date}}', '{{time}}', '{{match0}}', '{{match1}}', '{{match2}}'];
+        var varBtns = varTokens.map(function (v) {
+          return '<button class="btn btn-ghost btn-sm" type="button" data-wiz-var="' + esc(v) + '">' + esc(v) + '</button>';
+        }).join('');
+        var contentFields = isCard
+          ? '<div class="form-grid"><div class="field"><label for="ar-wiz-card-title">卡片标题（必填）</label><input class="input" id="ar-wiz-card-title" data-wiz-field="reply_title" maxlength="128" placeholder="例如：告警通知" value="' + esc(d.reply_title || '') + '"></div>' +
+            '<div class="field"><label for="ar-wiz-card-url">点击后跳转的链接（必填）</label><input class="input mono" id="ar-wiz-card-url" data-wiz-field="reply_url" maxlength="2048" placeholder="https://example.com/detail" value="' + esc(d.reply_url || '') + '"></div></div>' +
+            '<div class="field"><label for="ar-wiz-card-desc">卡片描述（可选）</label><textarea class="textarea" id="ar-wiz-card-desc" data-wiz-field="reply_description" rows="2" maxlength="512" placeholder="展示在标题下方的说明文字">' + esc(d.reply_description || '') + '</textarea></div>' +
+            '<div class="field" style="max-width:220px"><label for="ar-wiz-card-btn">按钮文字（最多 4 字，默认「详情」）</label><input class="input" id="ar-wiz-card-btn" data-wiz-field="reply_btntxt" maxlength="4" placeholder="详情" value="' + esc(d.reply_btntxt || '') + '"></div>'
+          : '<div class="field"><label for="ar-wiz-reply-content">回复内容（命中后对方会收到这段话）</label>' +
+            '<textarea class="textarea" id="ar-wiz-reply-content" data-wiz-field="reply_content" rows="5" placeholder="例如：已收到，我们会尽快处理。">' + esc(d.reply_content || '') + '</textarea>' +
+            '<p class="hint" id="ar-wiz-reply-hint"></p></div>';
+        var aiPanel = '';
+        if (!isCard && d.ai_enabled) {
+          aiPanel =
+            '<div class="field"><label for="ar-wiz-ai-prompt">AI 回答要求（可选）</label><textarea class="textarea" id="ar-wiz-ai-prompt" data-wiz-field="ai_system_prompt" rows="2" maxlength="4000" placeholder="例如：你是企业微信客服助理，请用中文简洁回答，不要编造不知道的信息。">' + esc(d.ai_system_prompt || '') + '</textarea><p class="hint">留空会使用默认的简洁客服提示词。</p></div>' +
+            '<div class="field"><label for="ar-wiz-ai-knowledge">参考知识 / 常见问题（可选，最多 8000 字）</label><textarea class="textarea" id="ar-wiz-ai-knowledge" data-wiz-field="ai_knowledge_text" rows="3" maxlength="8000" placeholder="把退款政策、常见问题答案、产品说明贴在这里，AI 回答时会参考。">' + esc(d.ai_knowledge_text || '') + '</textarea></div>' +
+            '<div class="form-grid"><div class="field"><label for="ar-wiz-ai-context">附带最近几条对话（0～20，0 表示只看当前消息）</label><input class="input mono" id="ar-wiz-ai-context" data-wiz-field="ai_context_messages" inputmode="numeric" value="' + esc(d.ai_context_messages) + '"></div>' +
+            '<div class="field"><label for="ar-wiz-ai-fallback">AI 暂时不可用时的备用回复（可选）</label><textarea class="textarea" id="ar-wiz-ai-fallback" data-wiz-field="ai_fallback_reply" rows="2" maxlength="2048" placeholder="例如：抱歉，智能助手暂时不可用，请稍后再试。">' + esc(d.ai_fallback_reply || '') + '</textarea><p class="hint">留空则发送上面的静态回复内容。</p></div></div>' +
+            '<p class="hint">AI 总开关、每日额度和超时在「系统设置 → AI 辅助」中统一配置；调用失败时只会发送备用回复或静态回复，不会把错误信息发给微信用户。</p>';
+        }
+        var aiSection;
+        if (isCard) {
+          aiSection = '<details class="int-details"><summary>高级：AI 生成回复（链接卡片不支持）</summary><div class="int-details-body"><p class="hint">链接卡片类型的规则不能使用 AI 生成回复；如果需要 AI 回复，请把上方的回复形式改成「文本」或「Markdown」。</p></div></details>';
+        } else {
+          aiSection = '<details class="int-details"' + (d.ai_enabled ? ' open' : '') + '><summary>高级：让 AI 根据知识库生成回复（可选）</summary><div class="int-details-body">' +
+            '<label class="switch"><input type="checkbox" data-wiz-field="ai_enabled"' + (d.ai_enabled ? ' checked' : '') + '><span class="switch-track"></span><span>启用 AI 生成回复</span></label>' +
+            '<p class="hint">开启后，命中这条规则时会把对方消息、参考知识和近期对话交给 AI 生成回复；上面的静态回复会作为兜底。需要先在「系统设置 → AI 辅助」中启用并同意。</p>' +
+            aiPanel + '</div></details>';
+        }
+        return '<h2>命中后回复什么？</h2>' +
+          '<p class="int-desc">对方命中后，会在微信里收到下面这条消息。可以先套用常用模板，再按自己的需要修改。</p>' +
+          '<div class="ar-template-row"><span class="small muted">套用模板：</span>' + templateBtns + '</div>' +
+          '<div class="field"><label for="ar-wiz-reply-type">回复形式</label><select class="select" id="ar-wiz-reply-type" data-wiz-field="reply_type">' +
+          ['text', 'markdown', 'textcard'].map(function (v) { return '<option value="' + v + '"' + (replyType === v ? ' selected' : '') + '>' + esc(REPLY_LABELS[v]) + (v === 'text' ? '（推荐）' : '') + '</option>'; }).join('') +
+          '</select><p class="hint">' + (replyType === 'markdown' ? '提醒：推送到微信端时不支持显示 Markdown，可能提示消息格式不支持；建议改为纯文本 + 换行排版。' : (isCard ? '链接卡片会显示标题、描述和跳转按钮，适合把用户引导到网页。' : '纯文本兼容性最好，支持换行和空格排版。')) + '</p></div>' +
+          contentFields +
+          (isCard ? '' : '<details class="int-details"><summary>高级：插入变量（可选）</summary><div class="int-details-body"><div class="flex gap-8 wrap">' + varBtns + '</div><p class="hint">可用变量：{{content}} 对方原文、{{sender}} 发送者、{{date}}/{{time}} 当前日期时间、{{match0}}～{{match9}} 匹配结果与正则捕获组。点击按钮会插入到刚才编辑的回复输入框。</p></div></details>') +
+          aiSection;
+      }
+      // 第 4 步：确认与保存。
+      var isCardSummary = d.reply_type === 'textcard';
+      var keywords = d.match_type === 'all' ? [] : parseKeywords(d.keywordsText);
+      var kwTags = d.match_type === 'all' ? '<span class="tag-chip">任意消息</span>' : keywords.map(function (k) { return '<span class="tag-chip">' + esc(k) + '</span>'; }).join('');
+      var summaryHTML = '<div class="ar-summary">' +
+        '<div class="int-manage-kv">' +
+        '<span>机器人</span><strong>' + esc(bot.name) + '（/' + esc(bot.route_suffix) + '）</strong>' +
+        '<span>何时回复</span><strong>' + esc(MATCH_LABELS[d.match_type] || d.match_type) + ' · ' + esc(TRIGGER_LABELS[d.trigger_type || 'text'] || '仅文字消息') + '</strong>' +
+        '<span>触发条件</span><strong><span class="tag-list">' + kwTags + '</span></strong>' +
+        '<span>回复内容</span><strong>' + esc(ruleReplySummary(d)) + '</strong>' +
+        '<span>回复形式</span><strong>' + esc(REPLY_LABELS[d.reply_type] || d.reply_type) + (d.ai_enabled && !isCardSummary ? ' + AI 生成' : '') + '</strong>' +
+        '<span>冷却时间</span><strong>' + esc(d.cooldown_sec) + ' 秒（同一人重复命中只回复一次）</strong>' +
+        '<span>后端转发</span><strong>' + (d.forward_webhook ? '命中后仍转发给后端 Webhook' : '命中后不再转发给后端') + '</strong>' +
+        '</div></div>';
+      return '<h2>确认并保存</h2>' +
+        '<p class="int-desc">检查一下这条规则是否符合预期。规则名称只用于后台辨认，不会发给微信用户。</p>' +
+        summaryHTML +
+        '<div class="field"><label for="ar-wiz-name">规则名称</label><input class="input" id="ar-wiz-name" data-wiz-field="name" maxlength="60" placeholder="例如：帮助菜单" value="' + esc(d.name || '') + '"><p class="hint">建议起一个一眼能看懂的名字，例如「帮助菜单」「收到确认」。</p></div>' +
+        '<div class="ar-option-list">' +
+        '<label class="switch"><input type="checkbox" data-wiz-field="enabled"' + (d.enabled ? ' checked' : '') + '><span class="switch-track"></span><span>启用这条规则</span></label>' +
+        '<p class="hint">关闭后会保存规则但不自动回复，之后可以在列表里随时重新启用。</p>' +
+        '<label class="switch"><input type="checkbox" data-wiz-field="forward_webhook"' + (d.forward_webhook ? ' checked' : '') + '><span class="switch-track"></span><span>命中后仍把原消息转发给后端 Webhook</span></label>' +
+        '<p class="hint">保持开启时，自动回复和后端通知同时生效；关闭后，命中这条规则的消息只自动回复，不再转发给后端。</p>' +
+        '</div>' +
+        '<div class="form-grid">' +
+        '<div class="field"><label for="ar-wiz-cooldown">冷却时间（秒）</label><input class="input mono" id="ar-wiz-cooldown" data-wiz-field="cooldown_sec" inputmode="numeric" value="' + esc(d.cooldown_sec) + '"><p class="hint">同一个发送者在冷却时间内重复命中，只回复一次，避免刷屏；填 0 表示不限制。</p></div>' +
+        '</div>' +
+        '<details class="int-details"><summary>高级：优先级（默认 100，通常不用改）</summary><div class="int-details-body">' +
+        '<div class="field"><label for="ar-wiz-priority">优先级（数字越小越先匹配，0～10000）</label><input class="input mono" id="ar-wiz-priority" data-wiz-field="priority" inputmode="numeric" value="' + esc(d.priority) + '"><p class="hint">保存后也可以在规则列表里用 ↑ / ↓ 调整顺序，不需要手动记数字。</p></div>' +
+        '</div></details>';
+    }
+
+    if (st.mode === 'wizard' && st.wizard && st.wizard.botId === bot.id) renderWizard();
+    else renderList();
+  }
+
+  root.WCAutoReply = { mount: mount };
+})(typeof window !== 'undefined' ? window : null);
 ; /* 消息中转站管理后台前端逻辑（原生 JS，由 scripts/build_frontend.py 统一打包并生成内容哈希）。 */
 (function () {
   'use strict';
@@ -991,7 +1969,7 @@
     integrations: { botId: null, sendkey: null, extraSendKey: null, webhookSecret: null, lastToken: null },
     messages: { direction: '', q: '', from: '', to: '', botId: '', type: '', source: '', hasMedia: false, page: 1, size: 20, items: [], total: 0 },
     sendBotId: null,
-    autoReply: { botId: null, testText: '' },
+    autoReply: { botId: null, testText: '', testMsgType: 'text', mode: 'list', wizard: null },
     modal: null
   };
 
@@ -1385,6 +2363,22 @@
     return '<span class="badge">未转发</span>';
   }
 
+  // 来源展示辅助：将消息来源类型翻译为中文，并把来源说明、IP、UA 合并用于表格与详情审计。
+  function messageSourceTip(m) {
+    return [sourceLabel(m && m.source), m && m.source_label, m && m.source_ip ? 'IP ' + m.source_ip : '', m && m.source_user_agent ? 'UA ' + m.source_user_agent : '']
+      .filter(function (x) { return !!x; }).join(' · ');
+  }
+
+  function messageSourceCellHTML(m) {
+    var label = sourceLabel(m && m.source);
+    var detail = (m && m.source_label) || '';
+    var ip = (m && m.source_ip) || '';
+    var tip = messageSourceTip(m);
+    return '<span class="badge">' + esc(label) + '</span>' +
+      (detail ? '<div class="cell-ellipsis small muted src-detail" title="' + esc(tip) + '">' + esc(detail) + '</div>' : '') +
+      (ip ? '<div class="small muted mono src-ip" title="' + esc(tip) + '">' + esc(ip) + '</div>' : '');
+  }
+
   function messageRowHTML(m, compact) {
     var content = m.content || (m.media_id ? '[媒体文件]' : '') || (m.error ? '（无内容）' : '');
     if (m.msg_type === 'image' && !m.content) content = '[图片] media_id: ' + m.media_id;
@@ -1401,6 +2395,7 @@
     var cells =
       '<td class="td-muted td-nowrap">' + esc(fmtShort(m.created_at)) + '</td>' +
       '<td>' + directionBadge(m.direction) + '</td>' +
+      '<td class="td-source">' + messageSourceCellHTML(m) + '</td>' +
       '<td class="td-nowrap"><span class="badge">' + esc(m.msg_type || '—') + '</span></td>' +
       '<td class="td-nowrap">' + esc(m.bot_name || m.bot_route || '—') + '</td>' +
       '<td class="td-nowrap">' + esc(m.sender || '—') + '</td>' +
@@ -1430,9 +2425,12 @@
       ['机器人', (m.bot_name || '—') + (m.bot_route ? '（/' + m.bot_route + '）' : '')],
       ['类型', m.msg_type || '—'],
       ['对方', m.sender || '—'],
-      ['来源', m.source || '—'],
+      ['来源', sourceLabel(m.source) + (m.source ? '（' + m.source + '）' : '')],
       ['状态', m.status || '—']
     ];
+    if (m.source_label) rows.push(['来源说明', m.source_label]);
+    if (m.source_ip) rows.push(['来源 IP', m.source_ip]);
+    if (m.source_user_agent) rows.push(['客户端 UA', m.source_user_agent]);
     if (m.error) rows.push(['错误', m.error]);
     if (m.media_id) rows.push(['媒体 ID', m.media_id]);
     if (m.msg_type === 'textcard' && m.extra) {
@@ -1522,7 +2520,7 @@
 
   var CHART_COLORS = ['#1f6f5c', '#5b8def', '#d9a441', '#d97a6c', '#8b7fd4', '#4f9f8a', '#b58b4c', '#8fa3a0'];
   var MSG_TYPE_LABELS = { text: '文本', image: '图片', voice: '语音', video: '视频', shortvideo: '视频', file: '文件', location: '位置', link: '链接', event: '事件', unknown: '未知' };
-  var MSG_SOURCE_LABELS = { wecom: '微信入站', api: 'API 推送', admin: '后台发送', keyword: '自动回复', schedule: '定时发送', test: '测试发送' };
+  var MSG_SOURCE_LABELS = { wecom: '微信入站', api: '外部程序推送', webhook: '回调/入站', admin: '管理页发送', web: '管理页发送', keyword: '自动回复', schedule: '定时发送', test: '系统测试发送', dev: '开发模拟' };
 
   function fmtNum(n) {
     return String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -1804,7 +2802,7 @@
     if (!data.recent_messages || data.recent_messages.length === 0) {
       recentHTML = '<div class="empty-state"><div class="empty-icon">' + icon('inbox', 22) + '</div><h3>还没有消息</h3><p>推送一条消息，或者在微信里给应用回一句话试试。</p></div>';
     } else {
-      recentHTML = '<div class="table-wrap"><table><thead><tr><th>时间</th><th>方向</th><th>类型</th><th>机器人</th><th>对方</th><th>内容</th><th>状态</th></tr></thead><tbody>' +
+      recentHTML = '<div class="table-wrap"><table><thead><tr><th>时间</th><th>方向</th><th>来源</th><th>类型</th><th>机器人</th><th>对方</th><th>内容</th><th>状态</th></tr></thead><tbody>' +
         data.recent_messages.map(function (m) { return messageRowHTML(m); }).join('') + '</tbody></table></div>';
     }
 
@@ -2116,6 +3114,53 @@
     render(true);
   }
 
+  /* 渲染配置向导的机器人选择首页：左侧菜单直接进入时先选机器人，再进入与机器人卡片完全一致的七步向导。 */
+  async function renderWizardPicker(view) {
+    view.innerHTML = loadingHTML();
+    var bots = [];
+    try {
+      var res = await api('/api/admin/bots');
+      bots = res.bots || [];
+    } catch (e) {
+      view.innerHTML = errorHTML(e.message);
+      return;
+    }
+    var cards = bots.map(function (b) {
+      var doneCount = 0;
+      if (b.corpid) doneCount++;
+      if (b.configured && b.token_verified_at) doneCount++;
+      if (b.test_sent_at) doneCount++;
+      if (b.callback_ready) doneCount++;
+      var status = b.token_verified_at ? '应用凭据已验证' : (b.configured ? '凭据待验证' : '尚未填写企业微信凭据');
+      var callback = b.callback_verified_at ? '回调已验证' : (b.callback_ready ? '回调凭据已生成，待企业微信验证' : '尚未配置消息回调');
+      var ready = b.webhook_configured ? '后端转发已配置' : '后端转发未配置（仅存档与自动回复也可用）';
+      return '<button type="button" class="int-choice" data-wiz-bot="' + b.id + '">' +
+        '<span class="int-choice-num">' + esc(b.enabled === false ? '已停用' : '应用配置') + '</span>' +
+        '<strong>' + esc(b.name) + '</strong>' +
+        '<span>推送路径 /' + esc(b.route_suffix) + ' · 回调 /' + esc(b.route_suffix) + '/callback<br>' +
+        esc(status) + '<br>' + esc(callback) + '<br>' + esc(ready) + '</span>' +
+        '<em>进入配置向导 →</em></button>';
+    }).join('');
+    view.innerHTML =
+      '<section class="int-page" aria-label="配置向导">' +
+      '<div class="int-page-head"><div><h1 id="wiz-picker-title" tabindex="-1">配置向导</h1>' +
+      '<p class="int-lead">先选择要配置的机器人，再按步骤完成企业微信验证、测试发送和消息回调。每个机器人的配置互不影响。</p></div>' +
+      '<a class="btn btn-quiet btn-sm" href="/bots" data-link>返回机器人列表</a></div>' +
+      '<div class="int-result is-info"><strong>这个向导做什么？</strong><p>第 1～4 步确认服务器地址、企业 ID 和应用凭据并发送一条测试消息；第 5～6 步接通微信回复；第 7 步把已完成的配置交接到「通知接入」。</p></div>' +
+      (bots.length === 0
+        ? '<div class="int-focus card"><div class="int-eyebrow">第 1 步 · 选择机器人</div><h2>还没有可配置的机器人</h2><p class="int-desc">先添加一个企业微信自建应用配置，保存后会立刻进入同一个配置向导。</p><div class="int-actions"><button type="button" class="btn btn-primary btn-lg" id="wiz-pick-add">' + icon('plus', 16) + '添加第一个机器人</button></div></div>'
+        : '<div class="int-choice-grid wiz-picker-grid" role="group" aria-label="选择要配置的机器人">' + cards +
+          '<button type="button" class="int-choice wiz-picker-add" id="wiz-pick-add"><span class="int-choice-num">新建</span><strong>添加新机器人</strong><span>接入另一个企业微信自建应用，按同样的向导一步步建档、验证并发送测试消息。</span><em>添加机器人 →</em></button></div>') +
+      '</section>';
+    view.querySelectorAll('[data-wiz-bot]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        navigate('/setup-wizard?bot=' + encodeURIComponent(String(btn.getAttribute('data-wiz-bot'))));
+      });
+    });
+    var addBtn = view.querySelector('#wiz-pick-add');
+    if (addBtn) addBtn.addEventListener('click', function () { navigate('/setup-wizard?new=1'); });
+  }
+
   async function renderWizardPage() {
     var view = viewEl();
     if (queryParam('new') === '1') {
@@ -2126,6 +3171,13 @@
       return;
     }
     var qBot = parseInt(queryParam('bot') || '0', 10) || null;
+    // 未指定机器人时展示统一的选择页，避免误以为是另一套“默认机器人”配置界面。
+    if (!qBot) {
+      state.wizard.botId = null;
+      state.wizard.step = null;
+      state.wizard.secret = null;
+      return renderWizardPicker(view);
+    }
     if (state.wizard.botId !== qBot) {
       state.wizard.botId = qBot;
       state.wizard.step = null;
@@ -2150,28 +3202,31 @@
     var s = state.wizard.status;
     var step = state.wizard.step;
     var stepMeta = WIZARD_STEPS[step - 1];
-    var chips = WIZARD_STEPS.map(function (st) {
-      var cls = 'step-chip' + (st.n === step ? ' current' : '') + (wizardStepDone(st.n, s) ? ' done' : '');
-      var num = wizardStepDone(st.n, s) && st.n !== step ? icon('check', 12) : String(st.n);
-      return '<button type="button" class="' + cls + '" data-step="' + st.n + '"><span class="step-num">' + num + '</span>' + esc(st.title) + '</button>';
-    }).join('');
-
+    var progressHTML = '<ol class="int-progress" aria-label="配置向导进度">' + WIZARD_STEPS.map(function (st) {
+      var done = wizardStepDone(st.n, s);
+      var cls = 'int-progress-step' + (st.n === step ? ' is-current' : (done ? ' is-done' : ''));
+      var num = done && st.n !== step ? icon('check', 12) : String(st.n);
+      return '<li class="' + cls + '"' + (st.n === step ? ' aria-current="step"' : '') + '><button type="button" class="int-progress-btn" data-step="' + st.n + '" title="跳到第 ' + st.n + ' 步：' + esc(st.title) + '">' +
+        '<span class="int-progress-num">' + num + '</span><span class="int-progress-label">' + esc(st.title) + '</span></button></li>';
+    }).join('') + '</ol>';
+    var bot = s.bot || {};
+    var botLabel = bot.name ? '机器人「' + bot.name + '」' + (bot.route_suffix ? '（/' + bot.route_suffix + '）' : '') : '';
     var body = wizardStepBody(step, s);
-    var botLabel = s.bot && s.bot.name ? '<span class="badge accent" style="margin-left:8px">' + esc(s.bot.name) + '</span>' : '';
     view.innerHTML =
-      '<div class="wizard-wrap">' +
-      '<div class="wizard-top"><div><div class="step-eyebrow">配置向导 · 第 ' + step + ' / 7 步' + botLabel + '</div><h1 style="margin:0;font-size:24px;letter-spacing:-.3px">' + esc(stepMeta.title) + '</h1></div>' +
-      (state.wizard.botId ? '<a class="btn btn-ghost btn-sm" href="/bots" data-link>返回机器人列表</a>' : '<a class="btn btn-ghost btn-sm" href="/" data-link>先回概览</a>') + '</div>' +
-      '<div class="wizard-steps" role="tablist" aria-label="配置步骤">' + chips + '</div>' +
-      '<div class="wizard-card">' +
-      '<div class="step-eyebrow">第 ' + step + ' 步</div>' +
+      '<section class="int-page" aria-label="配置向导">' +
+      '<div class="int-page-head"><div><h1 id="wiz-page-title" tabindex="-1">' + esc(stepMeta.title) + '</h1>' +
+      '<p class="int-lead">配置向导 · 第 ' + step + ' / 7 步' + (botLabel ? ' · ' + esc(botLabel) : '') + '</p></div>' +
+      '<div class="flex gap-8 wrap"><a class="btn btn-quiet btn-sm" href="/setup-wizard" data-link>切换机器人</a><a class="btn btn-quiet btn-sm" href="/bots" data-link>返回机器人列表</a></div></div>' +
+      progressHTML +
+      '<div class="card int-focus">' +
+      '<div class="int-eyebrow">第 ' + step + ' 步，共 7 步 · ' + esc(stepMeta.title) + '</div>' +
       body +
       '<div id="wiz-error" class="form-error" role="alert" style="margin-top:16px">' + icon('warning', 16) + '<span id="wiz-error-text"></span></div>' +
-      '<div class="wizard-actions">' +
+      '<div class="int-actions">' +
       (step > 1 ? '<button class="btn btn-ghost" type="button" id="wiz-prev">' + icon('arrowLeft', 15) + '上一步</button>' : '<span></span>') +
-      '<div class="wizard-actions-right">' +
+      '<span class="int-spacer"></span>' +
       (step < 7 ? '<button class="btn btn-primary btn-lg" type="button" id="wiz-next">保存并继续 ' + icon('arrowRight', 16) + '</button>' : '<button class="btn btn-primary btn-lg" type="button" id="wiz-finish">' + icon('check', 16) + '完成配置，进入后台</button>') +
-      '</div></div></div></div>';
+      '</div></div></section>';
 
     // 步骤切换
     view.querySelectorAll('[data-step]').forEach(function (btn) {
@@ -2586,9 +3641,9 @@
         }).join('') + '</select></div>';
     }
     view.innerHTML =
-      '<div class="page-head"><div><h1>发送消息</h1><p>在这里手动发一条消息到微信，验证链路是否正常。</p></div></div>' +
-      '<div class="grid grid-2" style="align-items:start">' +
-      '<div class="card"><div class="card-head"><div><h3 class="card-title">发一条消息</h3><p class="card-sub">' + (isAdmin ? '默认发往：' + esc(defaultTo) + '，也可以在下面临时指定接收人。' : '消息会通过机器人发到你的微信。') + '</p></div></div>' +
+      '<div class="page-head send-page-head"><div><h1>发送消息</h1><p>在这里手动发一条消息到微信，验证链路是否正常；发送记录会保存在「消息记录」。</p></div></div>' +
+      '<div class="card send-card">' +
+      '<div class="card-head"><div><h3 class="card-title">发一条消息</h3><p class="card-sub">' + (isAdmin ? '默认发往：' + esc(defaultTo) + '，也可以在下面临时指定接收人。' : '消息会通过机器人发到你的微信。') + '</p></div></div>' +
       botSelect +
       '<div class="field"><span class="field-label">消息类型</span><div class="segmented" id="send-type-seg"><button type="button" class="active" data-type="text">文本</button><button type="button" data-type="markdown">Markdown</button><button type="button" data-type="image">图片</button><button type="button" data-type="textcard">链接卡片</button></div>' +
       '<p class="hint">提示：企业微信客户端支持 Markdown，但推送到微信端时微信不支持显示 Markdown（会提示消息格式不支持），建议使用纯文本并用换行、空行排版。含验证码的消息会自动提取验证码并以纯文本重排（可在「机器人 → 编辑」中关闭）。</p></div>' +
@@ -2611,10 +3666,11 @@
       '<div id="send-error" class="form-error" role="alert">' + icon('warning', 16) + '<span id="send-error-text"></span></div>' +
       '<div class="form-actions"><button class="btn btn-primary btn-lg" type="button" id="send-btn">' + icon('send', 16) + '发送到微信</button>' +
       (isAdmin ? '<a class="btn btn-ghost" href="/integrations' + (botId ? '?bot=' + botId : '') + '" data-link>推送地址与 sendkey</a>' : '') + '</div>' +
-      '<div id="send-result" class="mt-12"></div></div>' +
-      '<div class="card"><h3 class="card-title">给脚本 / 后端的提示</h3><p class="card-sub">除了这个页面，你还可以用程序直接推消息。</p>' +
-      '<div class="callout mt-12">' + icon('info', 17) + '<div>兼容你原来 WeComchan 的用法：调用 <span class="mono">GET/POST /' + esc(routeSuffix) + '</span>，带上 <span class="mono">sendkey</span> 和 <span class="mono">msg</span> 两个参数即可。</div></div>' +
-      '<div class="callout mt-12">' + icon('shield', 17) + '<div>发送记录会保存在「消息记录」里；如果企业微信返回错误，这里会直接显示中文原因和修复建议。</div></div></div></div>';
+      '<div id="send-result" class="mt-12"></div>' +
+      '<div class="send-tips">' +
+      '<p>' + icon('info', 15) + '<span>脚本 / 程序也可以推送：调用 <span class="mono">GET/POST /' + esc(routeSuffix) + '</span>，带上 <span class="mono">sendkey</span> 和 <span class="mono">msg</span> 参数即可兼容原来的 WeComchan 用法。</span></p>' +
+      '<p>' + icon('shield', 15) + '<span>发送成功、失败原因与来源 IP 都会保存到「消息记录」；需要生成配置示例时请到「通知接入」。</span></p>' +
+      '</div></div>';
 
     var botSelectEl = document.getElementById('send-bot-select');
     if (botSelectEl) {
@@ -2857,7 +3913,7 @@
         }).join('') + '</select>';
     }
     var typeOptions = [['', '全部类型'], ['text', '文本'], ['markdown', 'Markdown'], ['textcard', '链接卡片'], ['image', '图片'], ['voice', '语音'], ['video', '视频'], ['file', '文件'], ['location', '位置'], ['link', '链接'], ['event', '事件']];
-    var sourceOptions = [['', '全部来源'], ['api', 'API 推送'], ['webhook', '回调/入站'], ['admin', '管理页'], ['keyword', '自动回复'], ['schedule', '定时发送'], ['dev', '开发模拟'], ['wecom', '企业微信']];
+    var sourceOptions = [['', '全部来源'], ['api', '外部程序推送（Webhook）'], ['test', '系统测试发送'], ['webhook', '回调/入站'], ['admin', '管理页发送'], ['web', '管理页发送（旧记录）'], ['keyword', '自动回复'], ['schedule', '定时发送'], ['dev', '开发模拟'], ['wecom', '微信入站']];
     var typeSelect = '<select class="select" id="msg-type" aria-label="消息类型筛选">' + typeOptions.map(function (o) {
       return '<option value="' + o[0] + '"' + (state.messages.type === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
     }).join('') + '</select>';
@@ -2872,7 +3928,7 @@
       '<button class="btn btn-ghost btn-sm" type="button" id="msg-export-csv">导出 CSV</button><button class="btn btn-ghost btn-sm" type="button" id="msg-export-json">导出 JSON</button><button class="btn btn-ghost btn-sm" type="button" id="msg-refresh">' + icon('refresh', 15) + '刷新</button></div></div>' +
       '<div class="card">' +
       '<form id="msg-filter" class="toolbar" role="search">' +
-      '<div class="search-box">' + icon('search', 16).replace('class="icon"', 'class="icon search-icon"') + '<input class="input" id="msg-q" placeholder="搜索消息内容…" value="' + esc(state.messages.q) + '"></div>' +
+      '<div class="search-box">' + icon('search', 16).replace('class="icon"', 'class="icon search-icon"') + '<input class="input" id="msg-q" placeholder="搜索消息内容、来源说明或来源 IP…" value="' + esc(state.messages.q) + '"></div>' +
       '<div class="segmented" id="msg-dir-seg"><button type="button" data-dir="" class="' + (state.messages.direction === '' ? 'active' : '') + '">全部</button><button type="button" data-dir="in" class="' + (state.messages.direction === 'in' ? 'active' : '') + '">收到</button><button type="button" data-dir="out" class="' + (state.messages.direction === 'out' ? 'active' : '') + '">发出</button></div>' +
       botSelect + typeSelect + sourceSelect + mediaSelect +
       '<input class="input date-input" type="date" id="msg-from" aria-label="开始日期" value="' + esc(state.messages.from) + '">' +
@@ -2959,7 +4015,7 @@
         if (state.messages.items.length === 0) {
           area.innerHTML = '<div class="empty-state"><div class="empty-icon">' + icon('inbox', 22) + '</div><h3>没有找到消息</h3><p>换个关键词、日期或方向再试试。</p></div>';
         } else {
-          area.innerHTML = '<div class="table-wrap"><table><thead><tr><th>时间</th><th>方向</th><th>类型</th><th>机器人</th><th>对方</th><th>内容</th><th>状态</th></tr></thead><tbody>' +
+          area.innerHTML = '<div class="table-wrap"><table><thead><tr><th>时间</th><th>方向</th><th>来源</th><th>类型</th><th>机器人</th><th>对方</th><th>内容</th><th>状态</th></tr></thead><tbody>' +
             state.messages.items.map(function (m) { return messageRowHTML(m); }).join('') + '</tbody></table></div>';
           bindMessageRows(area, state.messages.items);
         }
@@ -3222,520 +4278,31 @@
       (parts.length ? '<div class="mt-8">' + parts.join('') + '</div>' : '') + bodyHtml + '</div></div>';
   }
 
+  // 自动回复页面交给独立模块渲染：列表页解释工作流程，规则配置使用四步向导，避免一屏长表单。
   async function renderAutoReplyPage() {
     var view = viewEl();
-    view.innerHTML = loadingHTML();
-    var bots = [];
+    if (!window.WCAutoReply) {
+      view.innerHTML = errorHTML('页面脚本没有加载完整，请强制刷新后重试。');
+      return;
+    }
     try {
-      var rb = await api('/api/admin/bots');
-      bots = rb.bots || [];
+      await window.WCAutoReply.mount(view, {
+        api: api,
+        esc: esc,
+        icon: icon,
+        toast: toast,
+        state: state,
+        queryParam: queryParam,
+        fmtShort: fmtShort,
+        confirmDialog: confirmDialog,
+        loadingHTML: loadingHTML,
+        errorHTML: errorHTML,
+        renderRuleTestResult: renderRuleTestResult
+      });
     } catch (e) {
-      view.innerHTML = errorHTML(e.message);
-      return;
+      console.error('渲染自动回复页面失败', e);
+      view.innerHTML = errorHTML(e.message || '加载自动回复页面失败');
     }
-    if (bots.length === 0) {
-      view.innerHTML = errorHTML('还没有可用机器人，请先在「机器人」页面创建');
-      return;
-    }
-    var qBot = parseInt(queryParam('bot') || '0', 10) || null;
-    if (qBot) state.autoReply.botId = qBot;
-    var bot = bots.find(function (b) { return b.id === state.autoReply.botId; }) || bots[0];
-    state.autoReply.botId = bot.id;
-    var rules = [];
-    var settings = { enabled: true, quiet_start: '', quiet_end: '', max_replies_per_hour_per_sender: 20 };
-    try {
-      var rr = await api('/api/admin/bots/' + bot.id + '/keywords');
-      rules = rr.rules || [];
-      var rs = await api('/api/admin/bots/' + bot.id + '/auto-reply-settings');
-      if (rs.settings) settings = rs.settings;
-    } catch (e) {
-      view.innerHTML = errorHTML(e.message);
-      return;
-    }
-    var botSelect = '<label class="small muted" for="ar-bot-select" style="display:flex;align-items:center;gap:8px">机器人 <select class="select" id="ar-bot-select">' +
-      bots.map(function (b) {
-        return '<option value="' + b.id + '"' + (b.id === bot.id ? ' selected' : '') + '>' + esc(b.name) + '（/' + esc(b.route_suffix) + '）</option>';
-      }).join('') + '</select></label>';
-
-    var settingsHTML = '<div class="card"><div class="card-head"><div><h3 class="card-title">自动回复设置</h3><p class="card-sub">仅对当前机器人生效；静默时段内不自动回复但消息仍会存档并转发，单人上限填 0 表示不限制。</p></div></div>' +
-      '<div class="form-grid">' +
-      '<div class="field"><label>总开关</label><label class="switch"><input type="checkbox" id="ar-enabled"' + (settings.enabled ? ' checked' : '') + '><span class="switch-track"></span><span>启用自动回复</span></label></div>' +
-      '<div class="field"><label for="ar-max">单个发送者每小时最多回复条数（0 表示不限制）</label><input class="input mono" id="ar-max" inputmode="numeric" value="' + esc(settings.max_replies_per_hour_per_sender) + '"></div></div>' +
-      '<div class="form-grid">' +
-      '<div class="field"><label for="ar-quiet-start">静默开始时间（可选，HH:MM）</label><input class="input mono" id="ar-quiet-start" placeholder="例如 23:00" value="' + esc(settings.quiet_start || '') + '"></div>' +
-      '<div class="field"><label for="ar-quiet-end">静默结束时间（可选，HH:MM）</label><input class="input mono" id="ar-quiet-end" placeholder="例如 07:00" value="' + esc(settings.quiet_end || '') + '"></div></div>' +
-      '<div class="form-actions"><button class="btn btn-soft" type="button" id="ar-save-settings">保存设置</button></div></div>';
-
-    var rulesHTML;
-    if (rules.length === 0) {
-      rulesHTML = '<div class="empty-state"><div class="empty-icon">' + icon('wizard', 22) + '</div><h3>还没有自动回复规则</h3><p>添加规则后，收到匹配的微信消息就会自动回复；默认情况下消息仍会照常存档并转发到你的后端。</p></div>';
-    } else {
-      var rows = rules.map(function (r, idx) {
-        var kws = '';
-        if (r.match_type === 'all') {
-          kws = '<span class="tag-chip">任意消息</span>';
-        } else {
-          kws = (r.keywords || []).map(function (k) { return '<span class="tag-chip">' + esc(k) + '</span>'; }).join('');
-        }
-        var replySummary = '';
-        if (r.reply_type === 'textcard') {
-          replySummary = r.reply_title || '';
-        } else {
-          replySummary = r.reply_content || '';
-        }
-        if (replySummary.length > 48) replySummary = replySummary.slice(0, 48) + '…';
-        var statHTML = '<div class="small">命中 ' + (r.hit_count || 0) + ' 次</div>';
-        if (r.last_hit_at) statHTML += '<div class="small muted">' + esc(fmtShort(r.last_hit_at)) + '</div>';
-        if (r.last_reply_status === 'failed') statHTML += '<div class="small" style="color:var(--danger)">最近失败</div>';
-        else if (r.last_reply_status === 'sent') statHTML += '<div class="small" style="color:var(--ok)">最近成功</div>';
-        if (r.last_error) statHTML += '<div class="cell-ellipsis small muted" title="' + esc(r.last_error) + '">' + esc(r.last_error) + '</div>';
-        var meta = esc(MATCH_TYPE_LABELS[r.match_type] || r.match_type) + ' · ' + esc(TRIGGER_TYPE_LABELS[r.trigger_type || 'text'] || r.trigger_type || 'text');
-        if (r.match_type !== 'regex' && r.match_type !== 'all') meta += r.case_insensitive ? ' · 忽略大小写' : ' · 区分大小写';
-        if (r.forward_webhook === false) meta += ' · <span style="color:var(--danger)">不转发后端</span>';
-        if (r.ai && r.ai.enabled) meta += ' · <span class="badge accent">AI 生成</span>';
-        var moveBtns = '<button class="btn btn-ghost btn-sm" type="button" data-rule-move-up="' + idx + '"' + (idx === 0 ? ' disabled' : '') + ' title="上移">↑</button>' +
-          '<button class="btn btn-ghost btn-sm" type="button" data-rule-move-down="' + idx + '"' + (idx === rules.length - 1 ? ' disabled' : '') + ' title="下移">↓</button>';
-        return '<tr>' +
-          '<td class="td-nowrap"><span class="badge">' + esc(r.priority) + '</span><div class="mt-8" style="display:flex;gap:4px">' + moveBtns + '</div></td>' +
-          '<td><label class="switch"><input type="checkbox" data-rule-toggle="' + r.id + '"' + (r.enabled ? ' checked' : '') + '><span class="switch-track"></span></label></td>' +
-          '<td><strong>' + esc(r.name) + '</strong><div class="small muted">' + meta + '</div></td>' +
-          '<td><div class="tag-list">' + kws + '</div></td>' +
-          '<td><div class="small muted">' + esc(REPLY_TYPE_LABELS[r.reply_type] || r.reply_type) + '</div><div class="cell-ellipsis rule-reply" title="' + esc(replySummary) + '">' + esc(replySummary) + '</div></td>' +
-          '<td>' + statHTML + '</td>' +
-          '<td class="td-muted td-nowrap">' + esc(r.cooldown_sec) + ' 秒</td>' +
-          '<td class="td-nowrap"><button class="btn btn-ghost btn-sm" type="button" data-rule-edit="' + r.id + '">编辑</button> ' +
-          '<button class="btn btn-ghost btn-sm" type="button" data-rule-dup="' + r.id + '">复制</button> ' +
-          '<button class="btn btn-danger btn-sm" type="button" data-rule-delete="' + r.id + '">删除</button></td>' +
-          '</tr>';
-      }).join('');
-      rulesHTML = '<div class="table-wrap"><table><thead><tr><th>优先级</th><th>启用</th><th>规则</th><th>关键词 / 表达式</th><th>回复</th><th>命中统计</th><th>冷却</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>';
-    }
-
-    var testMsgType = state.autoReply.testMsgType || 'text';
-    view.innerHTML =
-      '<div class="page-head"><div><h1>自动回复</h1><p>收到微信消息后按规则自动回复。支持关键词、正则与任意消息匹配，回复内容可使用模板变量；默认仍会存档并转发到后端 webhook（可在规则中关闭转发）。</p></div>' +
-      '<div class="flex gap-8 wrap">' + botSelect +
-      '<button class="btn btn-primary" type="button" id="ar-add">' + icon('plus', 16) + '添加规则</button></div></div>' +
-      settingsHTML +
-      '<div class="card"><div class="card-head"><div><h3 class="card-title">命中测试</h3><p class="card-sub">输入一条文本或模拟图片消息，看看会命中哪条规则（不会真的发送消息，也不影响冷却与统计）。</p></div></div>' +
-      '<div class="copy-row"><select class="select" id="ar-test-msgtype" style="max-width:130px"><option value="text"' + (testMsgType === 'text' ? ' selected' : '') + '>文本消息</option><option value="image"' + (testMsgType === 'image' ? ' selected' : '') + '>图片消息</option></select>' +
-      '<input class="input" id="ar-test-text" placeholder="例如：帮助" value="' + esc(state.autoReply.testText || '') + '"><button class="btn btn-soft" type="button" id="ar-test-btn">测试匹配</button></div>' +
-      '<p class="hint">提示：推送到微信端时不支持显示 Markdown（会提示消息格式不支持），回复建议使用纯文本与换行、空行排版；含验证码的回复会自动提取验证码并以纯文本重排。</p>' +
-      '<div id="ar-test-result" class="mt-12"></div></div>' +
-      '<div class="card"><div class="card-head"><div><h3 class="card-title">规则列表</h3><p class="card-sub">优先级数字越小越先匹配，首条命中即停止；同一发送者在冷却时间内重复命中同一规则只回复一次。</p></div>' +
-      '<span class="badge">共 ' + rules.length + ' 条</span></div>' + rulesHTML + '</div>';
-
-    var sel = document.getElementById('ar-bot-select');
-    if (sel) {
-      sel.addEventListener('change', function () {
-        state.autoReply.botId = Number(sel.value);
-        renderAutoReplyPage();
-      });
-    }
-    document.getElementById('ar-save-settings').addEventListener('click', async function () {
-      var btn = this;
-      var maxVal = Number(document.getElementById('ar-max').value.trim());
-      if (document.getElementById('ar-max').value.trim() === '' || isNaN(maxVal) || maxVal < 0 || maxVal > 1000) {
-        toast('单人每小时上限应为 0～1000 的整数（0 表示不限制）', 'warn');
-        return;
-      }
-      btn.disabled = true;
-      try {
-        await api('/api/admin/bots/' + bot.id + '/auto-reply-settings', {
-          method: 'PUT',
-          body: {
-            enabled: document.getElementById('ar-enabled').checked,
-            quiet_start: document.getElementById('ar-quiet-start').value.trim(),
-            quiet_end: document.getElementById('ar-quiet-end').value.trim(),
-            max_replies_per_hour_per_sender: maxVal
-          }
-        });
-        toast('自动回复设置已保存', 'ok');
-        renderAutoReplyPage();
-      } catch (e) { toast(e.message, 'err'); btn.disabled = false; }
-    });
-    document.getElementById('ar-add').addEventListener('click', function () { openRuleModal(bot.id, null); });
-    var testInput = document.getElementById('ar-test-text');
-    var testMsgTypeEl = document.getElementById('ar-test-msgtype');
-    var testBtn = document.getElementById('ar-test-btn');
-    testBtn.addEventListener('click', async function () {
-      var msgTypeVal = testMsgTypeEl.value;
-      var text = testInput.value.trim();
-      if (!text && msgTypeVal !== 'image') { toast('请先输入要测试的文本', 'warn'); return; }
-      state.autoReply.testText = testInput.value;
-      state.autoReply.testMsgType = msgTypeVal;
-      testBtn.disabled = true;
-      try {
-        var res = await api('/api/admin/bots/' + bot.id + '/keywords/test', { method: 'POST', body: { text: text, msg_type: msgTypeVal } });
-        renderRuleTestResult(document.getElementById('ar-test-result'), res);
-      } catch (e) { toast(e.message, 'err'); }
-      finally { testBtn.disabled = false; }
-    });
-    testInput.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') { e.preventDefault(); testBtn.click(); }
-    });
-    view.querySelectorAll('[data-rule-edit]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var id = Number(btn.getAttribute('data-rule-edit'));
-        var target = rules.find(function (x) { return x.id === id; });
-        if (target) openRuleModal(bot.id, target);
-      });
-    });
-    view.querySelectorAll('[data-rule-toggle]').forEach(function (input) {
-      input.addEventListener('change', async function () {
-        var id = Number(input.getAttribute('data-rule-toggle'));
-        input.disabled = true;
-        try {
-          await api('/api/admin/keywords/' + id, { method: 'PUT', body: { enabled: input.checked } });
-          toast(input.checked ? '规则已启用' : '规则已停用', 'ok');
-          renderAutoReplyPage();
-        } catch (e) {
-          input.checked = !input.checked;
-          input.disabled = false;
-          toast(e.message, 'err');
-        }
-      });
-    });
-    view.querySelectorAll('[data-rule-dup]').forEach(function (btn) {
-      btn.addEventListener('click', async function () {
-        var id = Number(btn.getAttribute('data-rule-dup'));
-        btn.disabled = true;
-        try {
-          await api('/api/admin/keywords/' + id + '/duplicate', { method: 'POST' });
-          toast('规则已复制（新规则名称带「副本」）', 'ok');
-          renderAutoReplyPage();
-        } catch (e) { toast(e.message, 'err'); btn.disabled = false; }
-      });
-    });
-    // 上移 / 下移：通过调整两条规则的优先级实现（保持整数优先级，最小 0）。
-    view.querySelectorAll('[data-rule-move-up], [data-rule-move-down]').forEach(function (btn) {
-      btn.addEventListener('click', async function () {
-        var up = btn.hasAttribute('data-rule-move-up');
-        var idx = Number(btn.getAttribute(up ? 'data-rule-move-up' : 'data-rule-move-down'));
-        var otherIdx = up ? idx - 1 : idx + 1;
-        if (otherIdx < 0 || otherIdx >= rules.length) return;
-        var a = rules[idx];
-        var b = rules[otherIdx];
-        var pa = a.priority;
-        var pb = b.priority;
-        var updates = [];
-        if (up) {
-          if (pa > pb) {
-            updates.push([a.id, pb], [b.id, pa]);
-          } else if (pb > 0) {
-            updates.push([a.id, pb - 1], [b.id, pb]);
-          } else {
-            updates.push([a.id, 0], [b.id, 1]);
-          }
-        } else {
-          if (pa < pb) {
-            updates.push([a.id, pb], [b.id, pa]);
-          } else {
-            updates.push([a.id, pb + 1]);
-          }
-        }
-        btn.disabled = true;
-        try {
-          for (var i = 0; i < updates.length; i++) {
-            await api('/api/admin/keywords/' + updates[i][0], { method: 'PUT', body: { priority: updates[i][1] } });
-          }
-          renderAutoReplyPage();
-        } catch (e) { toast(e.message, 'err'); btn.disabled = false; }
-      });
-    });
-    view.querySelectorAll('[data-rule-delete]').forEach(function (btn) {
-      btn.addEventListener('click', async function () {
-        var id = Number(btn.getAttribute('data-rule-delete'));
-        var target = rules.find(function (x) { return x.id === id; });
-        if (!target) return;
-        var ok = await confirmDialog({ title: '删除规则「' + target.name + '」？', message: '删除后命中的消息不再自动回复，历史记录不受影响。', confirmText: '删除规则', danger: true });
-        if (!ok) return;
-        try {
-          await api('/api/admin/keywords/' + id, { method: 'DELETE' });
-          toast('规则已删除', 'ok');
-          renderAutoReplyPage();
-        } catch (e) { toast(e.message, 'err'); }
-      });
-    });
-  }
-
-  function openRuleModal(botId, rule) {
-    var isEdit = !!rule;
-    var r = rule || {
-      name: '', enabled: true, priority: 100, match_type: 'contains', trigger_type: 'text',
-      case_insensitive: true, keywords: [], forward_webhook: true, reply_type: 'text',
-      reply_content: '', reply_title: '', reply_description: '', reply_url: '', reply_btntxt: '', cooldown_sec: 3
-    };
-    var ai = r.ai || { enabled: false, system_prompt: '', knowledge_text: '', context_messages: 6, fallback_reply: '' };
-    var keywordText = (r.keywords || []).join('\n');
-    var varButtons = ['{{content}}', '{{sender}}', '{{date}}', '{{time}}', '{{match0}}', '{{match1}}', '{{match2}}'].map(function (v) {
-      return '<button class="btn btn-ghost btn-sm" type="button" data-rule-var="' + esc(v) + '">' + esc(v) + '</button>';
-    }).join('');
-    openModal({
-      title: isEdit ? '编辑自动回复规则 · ' + r.name : '添加自动回复规则',
-      wide: true,
-      bodyHtml:
-        '<div class="template-row"><span class="small muted" style="align-self:center">快捷模板：</span>' +
-        '<button class="btn btn-ghost btn-sm" type="button" data-rule-tpl="help">帮助菜单</button>' +
-        '<button class="btn btn-ghost btn-sm" type="button" data-rule-tpl="status">状态回复</button>' +
-        '<button class="btn btn-ghost btn-sm" type="button" data-rule-tpl="received">收到确认</button></div>' +
-        '<div class="form-grid"><div class="field"><label for="rule-name">规则名称</label><input class="input" id="rule-name" maxlength="60" placeholder="例如：帮助" value="' + esc(r.name) + '"></div>' +
-        '<div class="field"><label for="rule-priority">优先级（数字越小越先匹配）</label><input class="input mono" id="rule-priority" inputmode="numeric" value="' + esc(r.priority) + '"></div></div>' +
-        '<div class="form-grid"><div class="field"><label for="rule-match">匹配方式</label><select class="select" id="rule-match">' +
-        '<option value="contains">包含匹配（消息里出现任意关键词）</option>' +
-        '<option value="exact">精确匹配（整条消息完全相同）</option>' +
-        '<option value="prefix">前缀匹配（消息以关键词开头）</option>' +
-        '<option value="regex">正则匹配（Go RE2 语法，支持捕获组）</option>' +
-        '<option value="all">任意消息（无需关键词，作为兜底）</option></select></div>' +
-        '<div class="field"><label for="rule-trigger">触发消息类型</label><select class="select" id="rule-trigger">' +
-        '<option value="text">仅文本消息</option><option value="image">仅图片消息</option><option value="any">文本或图片</option></select></div></div>' +
-        '<div class="form-grid"><div class="field"><label for="rule-reply-type">回复类型</label><select class="select" id="rule-reply-type">' +
-        '<option value="text">文本</option><option value="markdown">Markdown</option><option value="textcard">链接卡片</option></select>' +
-        '<p class="hint" id="rule-markdown-hint" style="display:none">提醒：企业微信客户端支持 Markdown，但推送到微信端时微信不支持显示 Markdown（会提示消息格式不支持），建议使用纯文本 + 换行排版。</p></div>' +
-        '<div class="field"><label for="rule-cooldown">冷却时间（秒，同一发送者重复命中只回复一次）</label><input class="input mono" id="rule-cooldown" inputmode="numeric" value="' + esc(r.cooldown_sec) + '"></div></div>' +
-        '<div class="field" id="rule-keywords-wrap"><label for="rule-keywords" id="rule-keywords-label">关键词（每行一个，最多 20 个）</label><textarea class="textarea mono" id="rule-keywords" rows="4" placeholder="帮助&#10;help">' + esc(keywordText) + '</textarea><p class="hint" id="rule-keywords-hint"></p></div>' +
-        '<div id="rule-text-panel"><div class="field"><label for="rule-reply">回复内容</label><textarea class="textarea" id="rule-reply" rows="4" placeholder="收到消息后自动回复的内容">' + esc(r.reply_content || '') + '</textarea><p class="hint" id="rule-reply-hint">0 字节</p></div></div>' +
-        '<div id="rule-card-panel" style="display:none">' +
-        '<div class="form-grid"><div class="field"><label for="rule-card-title">卡片标题</label><input class="input" id="rule-card-title" maxlength="128" placeholder="例如：告警通知" value="' + esc(r.reply_title || '') + '"></div>' +
-        '<div class="field"><label for="rule-card-url">跳转链接</label><input class="input mono" id="rule-card-url" maxlength="2048" placeholder="https://example.com/detail" value="' + esc(r.reply_url || '') + '"></div></div>' +
-        '<div class="field"><label for="rule-card-desc">卡片描述</label><textarea class="textarea" id="rule-card-desc" rows="2" maxlength="512" placeholder="展示在标题下方的说明">' + esc(r.reply_description || '') + '</textarea></div>' +
-        '<div class="field" style="max-width:220px"><label for="rule-card-btn">按钮文字（最多 4 字，默认「详情」）</label><input class="input" id="rule-card-btn" maxlength="4" placeholder="详情" value="' + esc(r.reply_btntxt || '') + '"></div></div>' +
-        '<div class="field"><label>模板变量（点击插入到正在编辑的输入框）</label><div class="flex gap-8 wrap">' + varButtons + '</div>' +
-        '<p class="hint">可用变量：{{content}} 原文、{{sender}} 发送者、{{bot}} 机器人、{{bot_route}} 路由、{{rule}} 规则名、{{date}}/{{time}} 当前日期时间、{{match0}}～{{match9}} 匹配结果与正则捕获组；未识别的变量原样保留。</p></div>' +
-        '<div class="form-grid"><div class="field"><label>选项</label><div class="form-actions">' +
-        '<label class="switch"><input type="checkbox" id="rule-enabled"' + (r.enabled ? ' checked' : '') + '><span class="switch-track"></span><span>启用规则</span></label>' +
-        '<label class="switch"><input type="checkbox" id="rule-ci"' + (r.case_insensitive ? ' checked' : '') + '><span class="switch-track"></span><span>忽略英文大小写</span></label>' +
-        '<label class="switch"><input type="checkbox" id="rule-forward"' + (r.forward_webhook !== false ? ' checked' : '') + '><span class="switch-track"></span><span>命中后仍转发到后端</span></label>' +
-        '</div></div></div>' +
-        '<div class="card" style="box-shadow:none;margin-bottom:0" id="rule-ai-card"><div class="card-head"><div><h3 class="card-title">AI 生成回复（可选）</h3><p class="card-sub">需管理员在「系统设置 → AI 辅助」中启用并同意；命中规则时结合提示词、参考知识与同发送者近期对话生成回复。未启用或调用失败时使用上方静态回复 / 下方备用回复，失败原因只记录在消息记录中，不会发给微信用户。</p></div>' +
-        '<label class="switch"><input type="checkbox" id="rule-ai-enabled"' + (ai.enabled ? ' checked' : '') + '><span class="switch-track"></span><span>启用 AI 回复</span></label></div>' +
-        '<div id="rule-ai-panel">' +
-        '<div class="field"><label for="rule-ai-prompt">系统提示词（留空使用默认简洁客服提示词）</label><textarea class="textarea" id="rule-ai-prompt" rows="2" maxlength="4000" placeholder="例如：你是企业微信客服助理，请用中文简洁回答，不要编造不知道的信息。">' + esc(ai.system_prompt || '') + '</textarea></div>' +
-        '<div class="field"><label for="rule-ai-knowledge">参考知识（可选，最多 8000 字）</label><textarea class="textarea" id="rule-ai-knowledge" rows="3" maxlength="8000" placeholder="例如：退款政策、常见问题答案、产品说明…">' + esc(ai.knowledge_text || '') + '</textarea></div>' +
-        '<div class="form-grid"><div class="field"><label for="rule-ai-context">携带近期上下文消息条数（0～20，0 表示只发送当前消息）</label><input class="input mono" id="rule-ai-context" inputmode="numeric" value="' + esc(ai.context_messages === undefined || ai.context_messages === null ? 6 : ai.context_messages) + '"></div>' +
-        '<div class="field"><label for="rule-ai-fallback">AI 失败备用回复（可选，留空则使用上方静态回复；最多 2048 字节）</label><textarea class="textarea" id="rule-ai-fallback" rows="2" maxlength="2048" placeholder="例如：抱歉，智能助手暂时不可用，请稍后再试。">' + esc(ai.fallback_reply || '') + '</textarea></div></div>' +
-        '<p class="hint" id="rule-ai-hint">AI 结果按纯文本发送并截断到企业微信 2048 字节上限；每日调用上限、超时与并发限制在「系统设置 → AI 辅助」中统一配置。</p></div></div>' +
-        '<div class="card" style="box-shadow:none;margin-bottom:0"><div class="card-head"><div><h3 class="card-title">测试匹配</h3><p class="card-sub">' + (isEdit ? '用已保存的规则测试这条消息会命中哪条规则（不发送消息）。' : '保存规则后可在此测试已保存的规则匹配效果（不发送消息）。') + '</p></div></div>' +
-        '<div class="copy-row"><select class="select" id="rule-test-msgtype" style="max-width:130px"><option value="text">文本消息</option><option value="image">图片消息</option></select>' +
-        '<input class="input" id="rule-test-input" placeholder="输入样例文本，回车测试"><button class="btn btn-soft" type="button" id="rule-test-btn">测试</button></div>' +
-        '<div id="rule-test-result" class="mt-12"></div></div>' +
-        '<div class="form-error" id="rule-modal-error" role="alert"><span id="rule-modal-error-text"></span></div>',
-      footerHtml: '<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="button" id="rule-modal-submit">' + (isEdit ? '保存修改' : '创建规则') + '</button>'
-    });
-    var matchEl = document.getElementById('rule-match');
-    var triggerEl = document.getElementById('rule-trigger');
-    var replyTypeEl = document.getElementById('rule-reply-type');
-    var keywordsWrap = document.getElementById('rule-keywords-wrap');
-    var keywordsLabel = document.getElementById('rule-keywords-label');
-    var keywordsHint = document.getElementById('rule-keywords-hint');
-    var keywordsEl = document.getElementById('rule-keywords');
-    var textPanel = document.getElementById('rule-text-panel');
-    var cardPanel = document.getElementById('rule-card-panel');
-    var markdownHint = document.getElementById('rule-markdown-hint');
-    var replyEl = document.getElementById('rule-reply');
-    var replyHint = document.getElementById('rule-reply-hint');
-    var cardTitleEl = document.getElementById('rule-card-title');
-    var cardDescEl = document.getElementById('rule-card-desc');
-    var aiEnabledEl = document.getElementById('rule-ai-enabled');
-    var aiPanelEl = document.getElementById('rule-ai-panel');
-    var aiPromptEl = document.getElementById('rule-ai-prompt');
-    var aiKnowledgeEl = document.getElementById('rule-ai-knowledge');
-    var aiContextEl = document.getElementById('rule-ai-context');
-    var aiFallbackEl = document.getElementById('rule-ai-fallback');
-    var aiHintEl = document.getElementById('rule-ai-hint');
-    var lastReplyField = replyEl;
-    matchEl.value = r.match_type || 'contains';
-    triggerEl.value = r.trigger_type || 'text';
-    replyTypeEl.value = r.reply_type || 'text';
-
-    function updateReplyHint() {
-      var bytes = new TextEncoder().encode(replyEl.value).length;
-      var limit = replyTypeEl.value === 'markdown' ? 4096 : 2048;
-      replyHint.textContent = replyEl.value.length + ' 个字符 / ' + bytes + ' 字节（上限 ' + limit + ' 字节）';
-      replyHint.style.color = bytes > limit ? 'var(--danger)' : '';
-    }
-    function updateVisibility() {
-      var matchType = matchEl.value;
-      var replyType = replyTypeEl.value;
-      keywordsWrap.style.display = matchType === 'all' ? 'none' : '';
-      keywordsLabel.textContent = matchType === 'regex' ? '正则表达式（每行一个，最多 20 个）' : '关键词（每行一个，最多 20 个）';
-      if (matchType === 'regex') {
-        keywordsHint.textContent = '使用 Go RE2 语法（线性时间，无 ReDoS）；每行一个，最多 20 个，单个不超过 300 字节，总匹配文本超过 4096 字节会先截断。RE2 不支持反向引用与前后断言（lookahead / lookbehind）。';
-      } else if (matchType === 'all') {
-        keywordsHint.textContent = '任意消息匹配无需填写关键词，通常配合较大的优先级数字作为兜底回复。';
-      } else {
-        keywordsHint.textContent = '每行一个关键词，最多 20 个，单个不超过 100 个字符。';
-      }
-      textPanel.style.display = (replyType === 'text' || replyType === 'markdown') ? '' : 'none';
-      cardPanel.style.display = replyType === 'textcard' ? '' : 'none';
-      markdownHint.style.display = replyType === 'markdown' ? '' : 'none';
-      if (aiEnabledEl && aiPanelEl && aiHintEl) {
-        var isCard = replyType === 'textcard';
-        aiEnabledEl.disabled = isCard;
-        if (isCard) aiEnabledEl.checked = false;
-        aiPanelEl.style.opacity = isCard ? '.55' : '';
-        aiHintEl.textContent = isCard ? '链接卡片规则不支持 AI 生成回复，请改用文本或 Markdown 回复类型。' : 'AI 结果按纯文本发送并截断到企业微信 2048 字节上限；每日调用上限、超时与并发限制在「系统设置 → AI 辅助」中统一配置。';
-      }
-      updateReplyHint();
-    }
-    matchEl.addEventListener('change', updateVisibility);
-    replyTypeEl.addEventListener('change', updateVisibility);
-    triggerEl.addEventListener('change', updateVisibility);
-    replyEl.addEventListener('input', updateReplyHint);
-    updateVisibility();
-
-    [replyEl, cardTitleEl, cardDescEl].forEach(function (el) {
-      if (!el) return;
-      el.addEventListener('focus', function () { lastReplyField = el; });
-    });
-    document.querySelectorAll('[data-rule-var]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var token = btn.getAttribute('data-rule-var');
-        var el = lastReplyField || replyEl;
-        if (!el || !el.value && el.disabled) return;
-        var start = el.selectionStart != null ? el.selectionStart : el.value.length;
-        var end = el.selectionEnd != null ? el.selectionEnd : el.value.length;
-        el.value = el.value.slice(0, start) + token + el.value.slice(end);
-        el.focus();
-        el.selectionStart = el.selectionEnd = start + token.length;
-        if (el === replyEl) updateReplyHint();
-      });
-    });
-
-    var templates = {
-      help: { name: '帮助', match_type: 'contains', keywords: '帮助\nhelp\n菜单', reply_type: 'text', reply_content: '可用指令：\n1. 帮助 / help - 查看本帮助\n2. 状态 / status - 查看运行状态\n3. 收到 - 确认收到', priority: 100, cooldown_sec: 3, case_insensitive: true },
-      status: { name: '状态', match_type: 'contains', keywords: '状态\nstatus', reply_type: 'text', reply_content: '消息中转站运行正常，稍后为您转达。', priority: 100, cooldown_sec: 3, case_insensitive: true },
-      received: { name: '收到确认', match_type: 'exact', keywords: '收到\n好的\nok', reply_type: 'text', reply_content: '已收到。', priority: 100, cooldown_sec: 3, case_insensitive: true }
-    };
-    document.querySelectorAll('[data-rule-tpl]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var tpl = templates[btn.getAttribute('data-rule-tpl')];
-        if (!tpl) return;
-        document.getElementById('rule-name').value = tpl.name;
-        document.getElementById('rule-priority').value = String(tpl.priority);
-        matchEl.value = tpl.match_type;
-        triggerEl.value = 'text';
-        keywordsEl.value = tpl.keywords;
-        replyTypeEl.value = tpl.reply_type;
-        replyEl.value = tpl.reply_content;
-        document.getElementById('rule-cooldown').value = String(tpl.cooldown_sec);
-        document.getElementById('rule-enabled').checked = true;
-        document.getElementById('rule-ci').checked = !!tpl.case_insensitive;
-        document.getElementById('rule-forward').checked = true;
-        updateVisibility();
-      });
-    });
-
-    var ruleTestBtn = document.getElementById('rule-test-btn');
-    var ruleTestInput = document.getElementById('rule-test-input');
-    var ruleTestMsgType = document.getElementById('rule-test-msgtype');
-    async function runRuleTest() {
-      var msgTypeVal = ruleTestMsgType.value;
-      var text = ruleTestInput.value.trim();
-      if (!text && msgTypeVal !== 'image') { toast('请先输入要测试的文本', 'warn'); return; }
-      ruleTestBtn.disabled = true;
-      try {
-        var res = await api('/api/admin/bots/' + botId + '/keywords/test', { method: 'POST', body: { text: text, msg_type: msgTypeVal } });
-        renderRuleTestResult(document.getElementById('rule-test-result'), res);
-      } catch (e) { toast(e.message, 'err'); }
-      finally { ruleTestBtn.disabled = false; }
-    }
-    ruleTestBtn.addEventListener('click', runRuleTest);
-    ruleTestInput.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') { e.preventDefault(); runRuleTest(); }
-    });
-
-    document.getElementById('rule-modal-submit').addEventListener('click', async function () {
-      var btn = this;
-      var errBox = document.getElementById('rule-modal-error');
-      var errText = document.getElementById('rule-modal-error-text');
-      errBox.classList.remove('show');
-      var matchType = matchEl.value;
-      var replyType = replyTypeEl.value;
-      var keywords = matchType === 'all' ? [] : keywordsEl.value.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(function (x) { return !!x; });
-      var replyContent = replyEl.value;
-      var cardTitle = cardTitleEl.value.trim();
-      var cardDesc = cardDescEl.value.trim();
-      var cardUrl = document.getElementById('rule-card-url').value.trim();
-      var cardBtn = document.getElementById('rule-card-btn').value.trim();
-      if (matchType !== 'all' && keywords.length === 0) {
-        errText.textContent = matchType === 'regex' ? '请至少填写一个正则表达式（每行一个）' : '请至少填写一个关键词（每行一个）';
-        errBox.classList.add('show');
-        return;
-      }
-      if (replyType === 'textcard') {
-        if (!cardTitle || !cardUrl) {
-          errText.textContent = '链接卡片需要填写标题和跳转链接';
-          errBox.classList.add('show');
-          return;
-        }
-        if (!/^https?:\/\//i.test(cardUrl)) {
-          errText.textContent = '链接卡片的跳转链接必须以 http:// 或 https:// 开头';
-          errBox.classList.add('show');
-          return;
-        }
-      } else if (!replyContent.trim()) {
-        errText.textContent = '请填写回复内容';
-        errBox.classList.add('show');
-        return;
-      }
-      var priority = Number(document.getElementById('rule-priority').value.trim());
-      if (isNaN(priority)) priority = 100;
-      var cooldown = Number(document.getElementById('rule-cooldown').value.trim());
-      if (isNaN(cooldown)) cooldown = 3;
-      var aiContext = Number(aiContextEl.value.trim());
-      if (aiContextEl.value.trim() === '' || isNaN(aiContext) || aiContext < 0 || aiContext > 20) {
-        errText.textContent = 'AI 上下文消息条数应为 0～20 的整数（0 表示只发送当前消息）';
-        errBox.classList.add('show');
-        return;
-      }
-      var aiFallbackVal = aiFallbackEl.value.trim();
-      if (new TextEncoder().encode(aiFallbackVal).length > 2048) {
-        errText.textContent = 'AI 备用回复超过企业微信文本长度限制（最多 2048 字节）';
-        errBox.classList.add('show');
-        return;
-      }
-      var payload = {
-        name: document.getElementById('rule-name').value.trim(),
-        enabled: document.getElementById('rule-enabled').checked,
-        priority: priority,
-        match_type: matchType,
-        trigger_type: triggerEl.value,
-        case_insensitive: document.getElementById('rule-ci').checked,
-        keywords: keywords,
-        forward_webhook: document.getElementById('rule-forward').checked,
-        reply_type: replyType,
-        reply_content: replyContent,
-        reply_title: replyType === 'textcard' ? cardTitle : '',
-        reply_description: replyType === 'textcard' ? cardDesc : '',
-        reply_url: replyType === 'textcard' ? cardUrl : '',
-        reply_btntxt: replyType === 'textcard' ? cardBtn : '',
-        cooldown_sec: cooldown,
-        ai: {
-          enabled: replyType !== 'textcard' && aiEnabledEl.checked,
-          system_prompt: aiPromptEl.value.trim(),
-          knowledge_text: aiKnowledgeEl.value.trim(),
-          context_messages: aiContext,
-          fallback_reply: aiFallbackVal
-        }
-      };
-      btn.disabled = true;
-      try {
-        if (isEdit) {
-          await api('/api/admin/keywords/' + r.id, { method: 'PUT', body: payload });
-          toast('规则已更新', 'ok');
-        } else {
-          await api('/api/admin/bots/' + botId + '/keywords', { method: 'POST', body: payload });
-          toast('规则已创建', 'ok');
-        }
-        closeModal();
-        renderAutoReplyPage();
-      } catch (e) {
-        errText.textContent = e.message;
-        errBox.classList.add('show');
-        btn.disabled = false;
-      }
-    });
   }
 
   /* ---------------- 定时发送页 ---------------- */
