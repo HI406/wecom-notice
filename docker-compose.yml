@@ -15,7 +15,7 @@ services:
       DATA_DIR: /app/data
       LISTEN_ADDR: 0.0.0.0:8080
     ports:
-      # 仅监听本机回环，由本机 Nginx 反代；云服务器宿主的 8080 已被 headscale 占用，改用 18080
+      # 仅监听本机回环，由本机 Nginx 反代；宿主机 8080 已被其它服务占用，改用 18080
       - "127.0.0.1:18080:8080"
     volumes:
       - ./data:/app/data

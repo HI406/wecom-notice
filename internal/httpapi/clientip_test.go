@@ -18,8 +18,8 @@ func TestClientIPTrustBoundary(t *testing.T) {
 			name:       "公网直连忽略全部伪造头",
 			remoteAddr: "203.0.113.50:43120",
 			headers: map[string]string{
-				"X-Forwarded-For":     "203.0.113.77",
-				"X-Real-IP":           "198.51.100.66",
+				"X-Forwarded-For":    "203.0.113.77",
+				"X-Real-IP":          "198.51.100.66",
 				"Ali-Real-Client-IP": "192.0.2.88",
 			},
 			want: "203.0.113.50",
@@ -35,8 +35,8 @@ func TestClientIPTrustBoundary(t *testing.T) {
 			remoteAddr: "172.18.0.1:49152",
 			headers: map[string]string{
 				"Ali-Real-Client-IP": " 203.0.113.9 ",
-				"X-Forwarded-For":     "203.0.113.77, 198.51.100.88, 198.51.100.26",
-				"X-Real-IP":           "198.51.100.26",
+				"X-Forwarded-For":    "203.0.113.77, 198.51.100.88, 198.51.100.26",
+				"X-Real-IP":          "198.51.100.26",
 			},
 			want: "203.0.113.9",
 		},
