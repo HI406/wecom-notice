@@ -441,26 +441,26 @@
           var moveBtns = '<button class="btn btn-ghost btn-sm" type="button" data-rule-move-up="' + idx + '"' + (idx === 0 ? ' disabled' : '') + ' title="上移（更先匹配）">↑</button>' +
             '<button class="btn btn-ghost btn-sm" type="button" data-rule-move-down="' + idx + '"' + (idx === rules.length - 1 ? ' disabled' : '') + ' title="下移（更后匹配）">↓</button>';
           return '<tr>' +
-            '<td class="td-nowrap"><span class="badge">' + esc(r.priority) + '</span><div class="mt-8" style="display:flex;gap:4px">' + moveBtns + '</div></td>' +
-            '<td><label class="switch" title="启用或停用这条规则"><input type="checkbox" data-rule-toggle="' + r.id + '"' + (r.enabled ? ' checked' : '') + '><span class="switch-track"></span></label></td>' +
-            '<td><strong>' + esc(r.name) + '</strong><div class="small muted">' + meta + '</div></td>' +
-            '<td><div class="tag-list">' + kws + '</div><div class="small muted mt-8">' + esc(ruleWhenText(r)) + '</div></td>' +
-            '<td><div class="small muted">' + esc(REPLY_LABELS[r.reply_type] || r.reply_type) + '</div><div class="cell-ellipsis rule-reply" title="' + esc(ruleReplySummary(r)) + '">' + esc(ruleReplySummary(r)) + '</div></td>' +
-            '<td>' + statHTML + '</td>' +
-            '<td class="td-nowrap"><button class="btn btn-ghost btn-sm" type="button" data-rule-edit="' + r.id + '">编辑</button> ' +
+            '<td class="td-nowrap" data-label="顺序"><span class="badge">' + esc(r.priority) + '</span><div class="mt-8" style="display:flex;gap:4px">' + moveBtns + '</div></td>' +
+            '<td data-label="启用"><label class="switch" title="启用或停用这条规则"><input type="checkbox" data-rule-toggle="' + r.id + '"' + (r.enabled ? ' checked' : '') + '><span class="switch-track"></span></label></td>' +
+            '<td data-label="规则"><strong>' + esc(r.name) + '</strong><div class="small muted">' + meta + '</div></td>' +
+            '<td data-label="触发条件"><div class="tag-list">' + kws + '</div><div class="small muted mt-8">' + esc(ruleWhenText(r)) + '</div></td>' +
+            '<td data-label="回复内容"><div class="small muted">' + esc(REPLY_LABELS[r.reply_type] || r.reply_type) + '</div><div class="cell-ellipsis rule-reply" title="' + esc(ruleReplySummary(r)) + '">' + esc(ruleReplySummary(r)) + '</div></td>' +
+            '<td data-label="命中情况">' + statHTML + '</td>' +
+            '<td class="td-nowrap" data-label="操作"><button class="btn btn-ghost btn-sm" type="button" data-rule-edit="' + r.id + '">编辑</button> ' +
             '<button class="btn btn-ghost btn-sm" type="button" data-rule-dup="' + r.id + '">复制</button> ' +
             '<button class="btn btn-danger btn-sm" type="button" data-rule-delete="' + r.id + '">删除</button></td>' +
             '</tr>';
         }).join('');
-        rulesHTML = '<div class="table-wrap"><table><thead><tr><th>顺序</th><th>启用</th><th>规则</th><th>触发条件</th><th>回复内容</th><th>命中情况</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+        rulesHTML = '<div class="table-wrap"><table class="ar-rules-table"><thead><tr><th>顺序</th><th>启用</th><th>规则</th><th>触发条件</th><th>回复内容</th><th>命中情况</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
       }
 
       var testMsgType = st.testMsgType || 'text';
       view.innerHTML =
-        '<section class="int-page ar-page" aria-label="自动回复">' +
+        '<section class="int-page ar-page ar-list-page" aria-label="自动回复">' +
         '<div class="int-page-head"><div><h1>自动回复</h1>' +
         '<p class="int-lead">当有人在微信里给机器人发消息时，消息中转站可以按你设定的规则自动回一句话。自动回复不会取代消息存档，默认也不会影响后端 Webhook 转发。</p></div>' +
-        '<div class="flex gap-8 wrap">' + botSelect +
+        '<div class="page-actions">' + botSelect +
         '<button class="btn btn-primary" type="button" id="ar-add">' + icon('plus', 16) + '添加自动回复规则</button></div></div>' +
 
         '<div class="card ar-howto">' +
@@ -475,9 +475,8 @@
         '</div>' +
 
         '<div class="card ar-rules-card">' +
-        '<div class="card-head"><div><h3 class="card-title">自动回复规则</h3><p class="card-sub">优先级数字越小越先匹配，也可以用左右上移 / 下移调整顺序；第一条命中即停止。</p></div>' +
-        '<div class="flex gap-8 wrap"><span class="badge">共 ' + rules.length + ' 条</span>' +
-        (rules.length ? '<button class="btn btn-soft btn-sm" type="button" id="ar-add-inline">' + icon('plus', 14) + '添加规则</button>' : '') + '</div></div>' +
+        '<div class="card-head"><div><h3 class="card-title">自动回复规则</h3><p class="card-sub">优先级数字越小越先匹配，也可以用上下按钮调整顺序；第一条命中即停止。</p></div>' +
+        '<span class="badge">共 ' + rules.length + ' 条</span></div>' +
         rulesHTML +
         '</div>' +
 
@@ -689,10 +688,10 @@
       }
 
       view.innerHTML =
-        '<section class="int-page ar-page" aria-label="添加自动回复规则">' +
+        '<section class="int-page ar-page ar-wizard-page" aria-label="添加自动回复规则">' +
         '<div class="int-page-head"><div><h1 id="ar-wiz-title" tabindex="-1">' + (w.isEdit ? '编辑自动回复规则' : '添加自动回复规则') + '</h1>' +
         '<p class="int-lead">机器人「' + esc(bot.name) + '」· 一次只做一步，跟着选完 4 步就能保存。不确定的地方保持默认即可。</p></div>' +
-        '<button class="btn btn-quiet btn-sm" type="button" id="ar-wiz-back">返回规则列表</button></div>' +
+        '<div class="page-actions"><button class="btn btn-quiet btn-sm" type="button" id="ar-wiz-back">返回规则列表</button></div></div>' +
         progressHTML +
         '<div class="card int-focus ar-wizard-card">' +
         '<div class="int-eyebrow">第 ' + step + ' 步，共 4 步 · ' + esc(WIZARD_STEPS[step - 1]) + '</div>' +

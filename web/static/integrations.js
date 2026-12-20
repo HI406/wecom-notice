@@ -82,7 +82,7 @@
     }
     function pageHead(title, sub, helpId) {
       return '<div class="int-page-head"><div><h1 id="int-title" tabindex="-1">' + esc(title) + '</h1>' + (sub ? '<p class="int-lead">' + esc(sub) + '</p>' : '') + '</div>' +
-        '<button type="button" class="btn btn-quiet btn-sm" id="int-open-manager">已有配置管理</button></div>';
+        '<div class="page-actions"><button type="button" class="btn btn-quiet btn-sm" id="int-open-manager">已有配置管理</button></div></div>';
     }
     function progress(labels, current) {
       var html = '<ol class="int-progress" aria-label="配置进度">';

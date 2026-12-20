@@ -101,7 +101,9 @@
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     inbox: '<path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1.5 3h5L16 13h5"/>',
     external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/>',
-    lock: '<rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>'
+    lock: '<rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+    palette: '<path d="M12 3a9 9 0 1 0 0 18h1.4a2.1 2.1 0 0 0 1.6-3.5 1.9 1.9 0 0 1 1.4-3.2H19a2 2 0 0 0 2-2A9.4 9.4 0 0 0 12 3z"/><circle cx="8" cy="11" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="7.8" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.8" cy="10.2" r="1.2" fill="currentColor" stroke="none"/>',
+    install: '<path d="M12 3v12"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M5 20h14"/>'
   };
 
   function icon(name, size) {
@@ -316,7 +318,8 @@
       '<button class="icon-btn mobile-menu-btn" id="sidebar-toggle" type="button" aria-label="打开菜单">' + icon('menu', 20) + '</button>' +
       '<h2 class="page-title" id="topbar-title">消息中转站</h2></div>' +
       '<div class="topbar-actions">' +
-      '<a class="btn btn-ghost btn-sm" href="/send" data-link>' + icon('send', 15) + '<span class="btn-text">发送消息</span></a>' +
+      '<button class="topbar-tool" id="pwa-install-btn" type="button" title="安装到桌面或手机" aria-label="安装应用" hidden>' + icon('install', 19) + '</button>' +
+      '<button class="topbar-tool" id="theme-btn" type="button" title="外观与配色" aria-label="外观与配色">' + icon('palette', 19) + '</button>' +
       '</div></header>' +
       '<main class="content" id="view"></main>' +
       '</div></div>';
@@ -337,6 +340,88 @@
     });
     backdrop.addEventListener('click', closeSidebar);
     window.__closeSidebar = closeSidebar;
+    var themeBtn = document.getElementById('theme-btn');
+    if (themeBtn) {
+      themeBtn.addEventListener('click', function () {
+        if (window.WCTheme && typeof window.WCTheme.openPicker === 'function') {
+          window.WCTheme.openPicker();
+        } else {
+          toast('外观模块未加载，请刷新页面后重试', 'err');
+        }
+      });
+    }
+    var installBtn = document.getElementById('pwa-install-btn');
+    if (installBtn) installBtn.addEventListener('click', handlePWAInstallClick);
+    updatePWAInstallButton();
+  }
+
+  /* ---------------- PWA 安装 ---------------- */
+
+  var deferredInstallPrompt = null;
+  var pwaListenersBound = false;
+
+  // 判断当前是否已经以独立应用（PWA）方式运行。
+  function isStandaloneMode() {
+    try {
+      return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // 判断是否为 iOS / iPadOS 设备（需要引导用户从分享菜单添加到主屏幕）。
+  function isIOSDevice() {
+    var ua = navigator.userAgent || '';
+    return /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+
+  // 根据浏览器安装提示能力显示或隐藏顶栏的“安装应用”按钮。
+  function updatePWAInstallButton() {
+    var btn = document.getElementById('pwa-install-btn');
+    if (!btn) return;
+    btn.hidden = isStandaloneMode() || (!deferredInstallPrompt && !isIOSDevice());
+  }
+
+  // 点击安装按钮：能直接弹系统安装框就弹，否则展示手动添加到主屏幕的图文说明。
+  async function handlePWAInstallClick() {
+    if (deferredInstallPrompt) {
+      var promptEvent = deferredInstallPrompt;
+      deferredInstallPrompt = null;
+      try {
+        promptEvent.prompt();
+        await promptEvent.userChoice;
+        updatePWAInstallButton();
+        toast('如已确认安装，可从桌面图标直接打开', 'ok');
+      } catch (e) {
+        console.warn('触发 PWA 安装失败', e);
+        toast('未能弹出安装框，请使用浏览器菜单安装', 'warn');
+      }
+      return;
+    }
+    var steps = isIOSDevice()
+      ? '<li>点击 Safari 底部或右上角的「分享」按钮。</li><li>在菜单中选择「添加到主屏幕」。</li><li>确认名称为「消息中转站」并点击「添加」。</li>'
+      : '<li>点击浏览器右上角菜单（Chrome / Edge 为三个点）。</li><li>选择「安装应用」或「添加到主屏幕」。</li><li>确认后桌面会出现「消息中转站」图标，可像 App 一样独立打开。</li>';
+    openModal({
+      title: '安装到桌面或手机',
+      bodyHtml: '<p class="muted" style="margin:0 0 12px;line-height:1.7">安装成单独的应用后，可以全屏打开、在手机桌面或电脑启动台直接进入，不用每次输入网址。</p><ol class="pwa-steps">' + steps + '</ol>',
+      footerHtml: '<button class="btn btn-ghost" type="button" data-modal-close>知道了</button>'
+    });
+  }
+
+  // 注册 PWA 安装事件监听（只执行一次）。
+  function initPWAListeners() {
+    if (pwaListenersBound) return;
+    pwaListenersBound = true;
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      updatePWAInstallButton();
+    });
+    window.addEventListener('appinstalled', function () {
+      deferredInstallPrompt = null;
+      updatePWAInstallButton();
+      toast('已安装到桌面，可像 App 一样打开', 'ok');
+    });
   }
 
   function setActiveNav(path) {
@@ -416,9 +501,9 @@
     var detail = (m && m.source_label) || '';
     var ip = (m && m.source_ip) || '';
     var tip = messageSourceTip(m);
-    return '<span class="badge">' + esc(label) + '</span>' +
+    return '<div class="source-cell"><span class="badge">' + esc(label) + '</span>' +
       (detail ? '<div class="cell-ellipsis small muted src-detail" title="' + esc(tip) + '">' + esc(detail) + '</div>' : '') +
-      (ip ? '<div class="small muted mono src-ip" title="' + esc(tip) + '">' + esc(ip) + '</div>' : '');
+      (ip ? '<div class="small muted mono src-ip" title="' + esc(tip) + '">' + esc(ip) + '</div>' : '') + '</div>';
   }
 
   function messageRowHTML(m, compact) {
@@ -435,14 +520,14 @@
       contentCell = '<div class="cell-ellipsis" title="' + esc(content) + '">' + esc(content || '—') + '</div>';
     }
     var cells =
-      '<td class="td-muted td-nowrap">' + esc(fmtShort(m.created_at)) + '</td>' +
-      '<td>' + directionBadge(m.direction) + '</td>' +
-      '<td class="td-source">' + messageSourceCellHTML(m) + '</td>' +
-      '<td class="td-nowrap"><span class="badge">' + esc(m.msg_type || '—') + '</span></td>' +
-      '<td class="td-nowrap">' + esc(m.bot_name || m.bot_route || '—') + '</td>' +
-      '<td class="td-nowrap">' + esc(m.sender || '—') + '</td>' +
-      '<td>' + contentCell + '</td>' +
-      '<td>' + deliveryBadge(m) + '</td>';
+      '<td class="td-muted td-nowrap" data-label="时间">' + esc(fmtShort(m.created_at)) + '</td>' +
+      '<td data-label="方向">' + directionBadge(m.direction) + '</td>' +
+      '<td class="td-source" data-label="来源">' + messageSourceCellHTML(m) + '</td>' +
+      '<td class="td-nowrap" data-label="类型"><span class="badge">' + esc(m.msg_type || '—') + '</span></td>' +
+      '<td class="td-nowrap" data-label="机器人">' + esc(m.bot_name || m.bot_route || '—') + '</td>' +
+      '<td class="td-nowrap" data-label="对方">' + esc(m.sender || '—') + '</td>' +
+      '<td data-label="内容">' + contentCell + '</td>' +
+      '<td data-label="状态">' + deliveryBadge(m) + '</td>';
     return '<tr class="clickable" data-msg-id="' + m.id + '">' + cells + '</tr>';
   }
 
@@ -560,7 +645,7 @@
 
   /* ---- 数据大屏：数字格式化、SVG 图表与自动刷新 ---- */
 
-  var CHART_COLORS = ['#1f6f5c', '#5b8def', '#d9a441', '#d97a6c', '#8b7fd4', '#4f9f8a', '#b58b4c', '#8fa3a0'];
+  var CHART_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-6)', 'var(--chart-7)', 'var(--chart-8)'];
   var MSG_TYPE_LABELS = { text: '文本', image: '图片', voice: '语音', video: '视频', shortvideo: '视频', file: '文件', location: '位置', link: '链接', event: '事件', unknown: '未知' };
   var MSG_SOURCE_LABELS = { wecom: '微信入站', api: '外部程序推送', webhook: '回调/入站', admin: '管理页发送', web: '管理页发送', keyword: '自动回复', schedule: '定时发送', test: '系统测试发送', dev: '开发模拟' };
 
@@ -650,15 +735,15 @@
     }
     var dots = '';
     daily.forEach(function (d, i) {
-      dots += '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(d.in).toFixed(1) + '" r="3" fill="#1f6f5c"><title>' + esc(d.date) + ' 收到 ' + (d.in || 0) + ' 条</title></circle>';
-      dots += '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(d.out).toFixed(1) + '" r="3" fill="#5b8def"><title>' + esc(d.date) + ' 发出 ' + (d.out || 0) + ' 条</title></circle>';
+      dots += '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(d.in).toFixed(1) + '" r="3" fill="var(--chart-1)"><title>' + esc(d.date) + ' 收到 ' + (d.in || 0) + ' 条</title></circle>';
+      dots += '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(d.out).toFixed(1) + '" r="3" fill="var(--chart-2)"><title>' + esc(d.date) + ' 发出 ' + (d.out || 0) + ' 条</title></circle>';
     });
     return '<div class="chart-wrap"><svg class="chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="每日消息收发趋势">' +
-      '<defs><linearGradient id="dashGradIn" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1f6f5c" stop-opacity="0.24"/><stop offset="100%" stop-color="#1f6f5c" stop-opacity="0"/></linearGradient>' +
-      '<linearGradient id="dashGradOut" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#5b8def" stop-opacity="0.20"/><stop offset="100%" stop-color="#5b8def" stop-opacity="0"/></linearGradient></defs>' +
+      '<defs><linearGradient id="dashGradIn" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--chart-1)" stop-opacity="0.24"/><stop offset="100%" stop-color="var(--chart-1)" stop-opacity="0"/></linearGradient>' +
+      '<linearGradient id="dashGradOut" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--chart-2)" stop-opacity="0.20"/><stop offset="100%" stop-color="var(--chart-2)" stop-opacity="0"/></linearGradient></defs>' +
       grid + '<path d="' + area('in') + '" fill="url(#dashGradIn)"/><path d="' + area('out') + '" fill="url(#dashGradOut)"/>' +
-      '<polyline points="' + pts('in') + '" fill="none" stroke="#1f6f5c" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>' +
-      '<polyline points="' + pts('out') + '" fill="none" stroke="#5b8def" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>' +
+      '<polyline points="' + pts('in') + '" fill="none" stroke="var(--chart-1)" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>' +
+      '<polyline points="' + pts('out') + '" fill="none" stroke="var(--chart-2)" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>' +
       dots + labels + '</svg></div>';
   }
 
@@ -684,8 +769,8 @@
         var bh = plotH * (v / yMax), by = padT + plotH - bh;
         return '<rect x="' + x.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + Math.max(1, bh).toFixed(1) + '" rx="2" fill="' + color + '"><title>' + label + '</title></rect>';
       }
-      bars += bar(h.in || 0, cx - barW - 1, '#1f6f5c', i + ' 时收到 ' + (h.in || 0) + ' 条');
-      bars += bar(h.out || 0, cx + 1, '#5b8def', i + ' 时发出 ' + (h.out || 0) + ' 条');
+      bars += bar(h.in || 0, cx - barW - 1, 'var(--chart-1)', i + ' 时收到 ' + (h.in || 0) + ' 条');
+      bars += bar(h.out || 0, cx + 1, 'var(--chart-2)', i + ' 时发出 ' + (h.out || 0) + ' 条');
       if (i % 3 === 0) {
         labels += '<text x="' + cx.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" class="chart-axis">' + i + '时</text>';
       }
@@ -761,7 +846,7 @@
         var x = left + h * cellW;
         var fill = 'rgba(23,32,28,0.045)';
         var op = 0;
-        if (count > 0) { fill = '#1f6f5c'; op = 0.16 + 0.84 * (count / max); }
+        if (count > 0) { fill = 'var(--chart-1)'; op = 0.16 + 0.84 * (count / max); }
         out += '<rect x="' + (x + 1).toFixed(1) + '" y="' + (y + 2) + '" width="' + (cellW - 2).toFixed(1) + '" height="' + (cellH - 4) + '" rx="4" fill="' + fill + '" fill-opacity="' + op.toFixed(2) + '"><title>' + labels[row] + ' ' + h + ' 时：' + count + ' 条</title></rect>';
       }
     });
@@ -775,7 +860,7 @@
     var typeItems = (stats.types || []).map(function (t) { return { name: typeLabel(t.name), count: t.count }; });
     var sourceItems = (stats.sources || []).map(function (t) { return { name: sourceLabel(t.name), count: t.count }; });
     var deliveryItems = [
-      { name: '投递成功', count: delivery.success, color: '#1f6f5c' },
+      { name: '投递成功', count: delivery.success, color: 'var(--chart-1)' },
       { name: '投递失败', count: delivery.failed, color: '#d97a6c' },
       { name: '待投递 / 重试中', count: delivery.pending, color: '#d9a441' }
     ];
@@ -795,11 +880,11 @@
       '<div class="dash-footnote">' + icon('inbox', 13) + ' 媒体存储：' + fmtBytes(stats.media_bytes || 0) + ' · ' + fmtNum(stats.media_records || 0) + ' 条记录' + (state.user.role === 'admin' ? ' · <a href="/settings" data-link>前往系统设置清理</a>' : '') + '</div>' +
 
       '<div class="dash-charts">' +
-      '<div class="card dash-card dash-span-8"><div class="card-head"><div><h3 class="card-title">消息收发趋势</h3><p class="card-sub">近 ' + days + ' 天每日收到与发出消息数量（面积 + 折线）</p></div><div class="chart-legend-inline"><span class="legend-item"><span class="legend-dot" style="background:#1f6f5c"></span>收到</span><span class="legend-item"><span class="legend-dot" style="background:#5b8def"></span>发出</span></div></div>' + svgTrendChart(stats.daily) + '</div>' +
+      '<div class="card dash-card dash-span-8"><div class="card-head"><div><h3 class="card-title">消息收发趋势</h3><p class="card-sub">近 ' + days + ' 天每日收到与发出消息数量（面积 + 折线）</p></div><div class="chart-legend-inline"><span class="legend-item"><span class="legend-dot" style="background:var(--chart-1)"></span>收到</span><span class="legend-item"><span class="legend-dot" style="background:var(--chart-2)"></span>发出</span></div></div>' + svgTrendChart(stats.daily) + '</div>' +
 
       '<div class="card dash-card dash-span-4"><div class="card-head"><div><h3 class="card-title">消息类型分布</h3><p class="card-sub">区间内各类型消息占比</p></div></div>' + svgDonut(typeItems, '消息总数') + '</div>' +
 
-      '<div class="card dash-card dash-span-8"><div class="card-head"><div><h3 class="card-title">今日 24 小时消息分布</h3><p class="card-sub">按小时统计今日收发消息（柱状图）</p></div><div class="chart-legend-inline"><span class="legend-item"><span class="legend-dot" style="background:#1f6f5c"></span>收到</span><span class="legend-item"><span class="legend-dot" style="background:#5b8def"></span>发出</span></div></div>' + svgHourBars(stats.hourly) + '</div>' +
+      '<div class="card dash-card dash-span-8"><div class="card-head"><div><h3 class="card-title">今日 24 小时消息分布</h3><p class="card-sub">按小时统计今日收发消息（柱状图）</p></div><div class="chart-legend-inline"><span class="legend-item"><span class="legend-dot" style="background:var(--chart-1)"></span>收到</span><span class="legend-item"><span class="legend-dot" style="background:var(--chart-2)"></span>发出</span></div></div>' + svgHourBars(stats.hourly) + '</div>' +
 
       '<div class="card dash-card dash-span-4"><div class="card-head"><div><h3 class="card-title">Webhook 投递状态</h3><p class="card-sub">区间内实时转发结果占比</p></div></div>' + svgDonut(deliveryItems, '投递总次数') + '</div>' +
 
@@ -857,8 +942,7 @@
 
     view.innerHTML =
       '<div class="page-head"><div><h1>' + greeting() + '，' + esc(state.user.username) + '</h1><p>消息中转站运行数据概览：收发趋势、类型分布、投递质量与活跃时段一目了然。</p></div>' +
-      '<div class="flex gap-8 wrap">' + (isAdmin ? '<button class="btn btn-ghost" type="button" id="dash-diagnostics">' + icon('shield', 16) + '一键诊断</button>' : '') +
-      (isAdmin ? '<a class="btn btn-ghost" href="/setup-wizard" data-link>' + icon('wizard', 16) + '配置向导</a>' : '') +
+      '<div class="page-actions">' + (isAdmin ? '<button class="btn btn-ghost" type="button" id="dash-diagnostics">' + icon('shield', 16) + '一键诊断</button>' : '') +
       '<a class="btn btn-primary" href="/send" data-link>' + icon('send', 16) + '发送消息</a></div></div>' +
       (incomplete ? '<div class="callout warn mb-12">' + icon('info', 18) + '<div><strong>还有配置没完成。</strong> 跟着配置向导一步一步填，大概几分钟就能把「推送 → 微信回复 → 后端读取」整条链路接通。<div class="mt-8"><a class="btn btn-soft btn-sm" href="/setup-wizard" data-link>继续配置向导 ' + icon('arrowRight', 14) + '</a></div></div></div>' : '') +
       captchaOffBanner +
@@ -1045,7 +1129,7 @@
 
     function render(focus) {
       var html = '<section class="int-page" aria-label="添加机器人">';
-      html += '<div class="int-page-head"><div><h1 id="nb-page-title" tabindex="-1">添加机器人</h1><p class="int-lead">一次只做一步，把应用配置建好。保存后会继续同一个配置向导，验证企业微信凭据并发送测试消息。</p></div><a class="btn btn-quiet btn-sm" href="/bots" data-link>返回机器人列表</a></div>';
+      html += '<div class="int-page-head"><div><h1 id="nb-page-title" tabindex="-1">添加机器人</h1><p class="int-lead">一次只做一步，把应用配置建好。保存后会继续同一个配置向导，验证企业微信凭据并发送测试消息。</p></div><div class="page-actions"><a class="btn btn-quiet btn-sm" href="/bots" data-link>返回机器人列表</a></div></div>';
       if (p.bot) {
         var created = p.bot;
         html += '<div class="int-done card"><div class="int-done-mark">' + icon('check', 28) + '</div>' +
@@ -1187,7 +1271,7 @@
       '<section class="int-page" aria-label="配置向导">' +
       '<div class="int-page-head"><div><h1 id="wiz-picker-title" tabindex="-1">配置向导</h1>' +
       '<p class="int-lead">先选择要配置的机器人，再按步骤完成企业微信验证、测试发送和消息回调。每个机器人的配置互不影响。</p></div>' +
-      '<a class="btn btn-quiet btn-sm" href="/bots" data-link>返回机器人列表</a></div>' +
+      '<div class="page-actions"><a class="btn btn-quiet btn-sm" href="/bots" data-link>返回机器人列表</a></div></div>' +
       '<div class="int-result is-info"><strong>这个向导做什么？</strong><p>第 1～4 步确认服务器地址、企业 ID 和应用凭据并发送一条测试消息；第 5～6 步接通微信回复；第 7 步把已完成的配置交接到「通知接入」。</p></div>' +
       (bots.length === 0
         ? '<div class="int-focus card"><div class="int-eyebrow">第 1 步 · 选择机器人</div><h2>还没有可配置的机器人</h2><p class="int-desc">先添加一个企业微信自建应用配置，保存后会立刻进入同一个配置向导。</p><div class="int-actions"><button type="button" class="btn btn-primary btn-lg" id="wiz-pick-add">' + icon('plus', 16) + '添加第一个机器人</button></div></div>'
@@ -1258,7 +1342,7 @@
       '<section class="int-page" aria-label="配置向导">' +
       '<div class="int-page-head"><div><h1 id="wiz-page-title" tabindex="-1">' + esc(stepMeta.title) + '</h1>' +
       '<p class="int-lead">配置向导 · 第 ' + step + ' / 7 步' + (botLabel ? ' · ' + esc(botLabel) : '') + '</p></div>' +
-      '<div class="flex gap-8 wrap"><a class="btn btn-quiet btn-sm" href="/setup-wizard" data-link>切换机器人</a><a class="btn btn-quiet btn-sm" href="/bots" data-link>返回机器人列表</a></div></div>' +
+      '<div class="page-actions"><a class="btn btn-quiet btn-sm" href="/setup-wizard" data-link>切换机器人</a><a class="btn btn-quiet btn-sm" href="/bots" data-link>返回机器人列表</a></div></div>' +
       progressHTML +
       '<div class="card int-focus">' +
       '<div class="int-eyebrow">第 ' + step + ' 步，共 7 步 · ' + esc(stepMeta.title) + '</div>' +
@@ -1965,20 +2049,27 @@
     var mediaSelect = '<select class="select" id="msg-media" aria-label="媒体筛选"><option value="">全部消息</option><option value="1"' + (state.messages.hasMedia ? ' selected' : '') + '>仅含媒体</option></select>';
     view.innerHTML =
       '<div class="page-head"><div><h1>消息记录</h1><p>所有推送出去的消息和从微信收到的回复都会保存在这里；点击任意一行可查看详情与关联回复。</p></div>' +
-      '<div class="flex gap-8 wrap">' +
-      (state.user && state.user.role === 'admin' ? '<button class="btn btn-soft btn-sm" type="button" id="msg-ai-summary">' + icon('wizard', 15) + 'AI 摘要</button>' : '') +
-      '<button class="btn btn-ghost btn-sm" type="button" id="msg-export-csv">导出 CSV</button><button class="btn btn-ghost btn-sm" type="button" id="msg-export-json">导出 JSON</button><button class="btn btn-ghost btn-sm" type="button" id="msg-refresh">' + icon('refresh', 15) + '刷新</button></div></div>' +
+      '<div class="page-actions">' +
+      (state.user && state.user.role === 'admin' ? '<button class="btn btn-soft" type="button" id="msg-ai-summary">' + icon('wizard', 15) + 'AI 摘要</button>' : '') +
+      '<button class="btn btn-ghost" type="button" id="msg-refresh">' + icon('refresh', 15) + '刷新</button>' +
+      '<button class="btn btn-ghost" type="button" id="msg-export-csv">导出 CSV</button>' +
+      '<button class="btn btn-ghost" type="button" id="msg-export-json">导出 JSON</button></div></div>' +
       '<div class="card">' +
-      '<form id="msg-filter" class="toolbar" role="search">' +
+      '<form id="msg-filter" class="filter-bar" role="search">' +
+      '<div class="filter-row filter-row-main">' +
       '<div class="search-box">' + icon('search', 16).replace('class="icon"', 'class="icon search-icon"') + '<input class="input" id="msg-q" placeholder="搜索消息内容、来源说明或来源 IP…" value="' + esc(state.messages.q) + '"></div>' +
       '<div class="segmented" id="msg-dir-seg"><button type="button" data-dir="" class="' + (state.messages.direction === '' ? 'active' : '') + '">全部</button><button type="button" data-dir="in" class="' + (state.messages.direction === 'in' ? 'active' : '') + '">收到</button><button type="button" data-dir="out" class="' + (state.messages.direction === 'out' ? 'active' : '') + '">发出</button></div>' +
+      '</div>' +
+      '<div class="filter-grid">' +
       botSelect + typeSelect + sourceSelect + mediaSelect +
+      '<div class="date-range">' +
       '<input class="input date-input" type="date" id="msg-from" aria-label="开始日期" value="' + esc(state.messages.from) + '">' +
       '<span class="muted small">至</span>' +
       '<input class="input date-input" type="date" id="msg-to" aria-label="结束日期" value="' + esc(state.messages.to) + '">' +
-      '<button class="btn btn-soft btn-sm" type="submit">' + icon('search', 14) + '搜索</button>' +
-      '<button class="btn btn-ghost btn-sm" type="button" id="msg-reset">重置</button>' +
-      '</form>' +
+      '</div>' +
+      '<div class="filter-actions"><button class="btn btn-soft btn-sm" type="submit">' + icon('search', 14) + '搜索</button>' +
+      '<button class="btn btn-ghost btn-sm" type="button" id="msg-reset">重置</button></div>' +
+      '</div></form>' +
       '<div id="msg-area">' + loadingHTML() + '</div>' +
       '<div class="pagination" id="msg-pagination"></div></div>';
 
@@ -2057,7 +2148,7 @@
         if (state.messages.items.length === 0) {
           area.innerHTML = '<div class="empty-state"><div class="empty-icon">' + icon('inbox', 22) + '</div><h3>没有找到消息</h3><p>换个关键词、日期或方向再试试。</p></div>';
         } else {
-          area.innerHTML = '<div class="table-wrap"><table><thead><tr><th>时间</th><th>方向</th><th>来源</th><th>类型</th><th>机器人</th><th>对方</th><th>内容</th><th>状态</th></tr></thead><tbody>' +
+          area.innerHTML = '<div class="msg-table-wrap"><table class="msg-table"><thead><tr><th>时间</th><th>方向</th><th>来源</th><th>类型</th><th>机器人</th><th>对方</th><th>内容</th><th>状态</th></tr></thead><tbody>' +
             state.messages.items.map(function (m) { return messageRowHTML(m); }).join('') + '</tbody></table></div>';
           bindMessageRows(area, state.messages.items);
         }
@@ -2180,7 +2271,7 @@
     }).join('');
     view.innerHTML =
       '<div class="page-head"><div><h1>机器人</h1><p>每个机器人对应一个企业微信自建应用，拥有独立凭据、回调地址、sendkey 与自动回复规则。</p></div>' +
-      '<button class="btn btn-primary" type="button" id="bots-add">' + icon('plus', 16) + '添加机器人</button></div>' +
+      '<div class="page-actions"><button class="btn btn-primary" type="button" id="bots-add">' + icon('plus', 16) + '添加机器人</button></div></div>' +
       (bots.length === 0 ? '<div class="card"><div class="empty-state"><div class="empty-icon">' + icon('chat', 22) + '</div><h3>还没有机器人</h3><p>点击右上角「添加机器人」创建一个。</p></div></div>' : '<div class="bot-grid">' + cards + '</div>');
 
     document.getElementById('bots-add').addEventListener('click', function () { navigate('/setup-wizard?new=1'); });
@@ -2445,7 +2536,7 @@
     }
     view.innerHTML =
       '<div class="page-head"><div><h1>定时发送</h1><p>按一次性、每天、每周或 Cron 表达式定时推送消息到微信；发送同样会经过验证码提取与纯文本重排（可在机器人设置中关闭）。</p></div>' +
-      '<button class="btn btn-primary" type="button" id="sched-add">' + icon('plus', 16) + '新建定时计划</button></div>' +
+      '<div class="page-actions"><button class="btn btn-primary" type="button" id="sched-add">' + icon('plus', 16) + '新建定时计划</button></div></div>' +
       '<div class="card"><div class="card-head"><div><h3 class="card-title">定时计划</h3><p class="card-sub">调度器每 20 秒扫描一次到期计划；一次性计划错过超过 10 分钟将标记为「已错过」并停用，不自动补发。</p></div>' +
       '<span class="badge">共 ' + list.length + ' 条</span></div>' + tableHTML + '</div>';
 
@@ -2799,7 +2890,7 @@
 
     view.innerHTML =
       '<div class="page-head"><div><h1>用户管理</h1><p>只有这里授权的账号才能登录。管理员可以配置系统，成员可以推送和查看消息记录。</p></div>' +
-      '<button class="btn btn-primary" type="button" id="user-add-btn">' + icon('plus', 16) + '添加账号</button></div>' +
+      '<div class="page-actions"><button class="btn btn-primary" type="button" id="user-add-btn">' + icon('plus', 16) + '添加账号</button></div></div>' +
       '<div class="card"><div class="table-wrap"><table><thead><tr><th>用户名</th><th>角色</th><th>状态</th><th>两步验证</th><th>可访问机器人</th><th>最近登录</th><th>操作</th></tr></thead><tbody>' + userRows + '</tbody></table></div></div>' +
       '<div class="card"><div class="card-head"><div><h3 class="card-title">登录与操作审计</h3><p class="card-sub">共 ' + fmtNum(auditTotal) + ' 条记录，可按账号或动作筛选，支持导出 CSV（最多 10000 条）。</p></div><button class="btn btn-ghost btn-sm" type="button" id="audit-refresh">' + icon('refresh', 14) + '刷新</button></div>' +
       '<div class="copy-row mb-12" style="flex-wrap:wrap"><input class="input" id="audit-actor" placeholder="按账号筛选，例如 admin" value="' + esc(auditFilter.actor || '') + '" style="max-width:200px"><input class="input" id="audit-action" placeholder="按动作筛选，例如 login_failed" value="' + esc(auditFilter.action || '') + '" style="max-width:240px">' +
@@ -2955,6 +3046,9 @@
 
     view.innerHTML =
       '<div class="page-head"><div><h1>系统设置</h1><p>登录人机验证、服务器 IP、登录密码与 AI 辅助都在这里管理。</p></div></div>' +
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">外观与配色</h3><p class="card-sub">选择预设配色，或自定义主色与渐变辅助色。设置保存在当前浏览器里，登录页会同步使用。</p></div>' +
+      '<button class="btn btn-soft btn-sm" type="button" data-open-theme>' + icon('palette', 15) + '打开外观与配色</button></div>' +
+      '<div class="theme-preview"><span class="theme-preview-strip" aria-hidden="true"></span><button class="btn btn-primary btn-sm" type="button" tabindex="-1">主按钮预览</button><span class="badge accent">标签</span></div></div>' +
       (cfg.dev_mode ? '<div class="callout warn mb-16">' + icon('warning', 17) + '<div><strong>DEV_MODE 已开启。</strong> 这是给本地开发测试用的，会跳过真实人机验证并开放回调模拟器。生产环境请务必在 .env 中移除或设为 0，然后重启容器。</div></div>' : '') +
       aiHTML +
       '<div class="card"><div class="card-head"><div><h3 class="card-title">登录人机验证（阿里云 ESA AI 验证码）</h3><p class="card-sub">登录页会加载「一点即过」验证码；身份标和场景 ID 可在 ESA 控制台「AI 验证码」配置页找到。保存后下次打开登录页生效。</p></div></div>' +
@@ -3367,6 +3461,13 @@
         return;
       }
     }
+    var themeOpen = e.target.closest ? e.target.closest('[data-open-theme]') : null;
+    if (themeOpen) {
+      e.preventDefault();
+      if (window.WCTheme && typeof window.WCTheme.openPicker === 'function') window.WCTheme.openPicker();
+      else toast('外观模块未加载，请刷新页面后重试', 'err');
+      return;
+    }
     var copyEl = e.target.closest ? e.target.closest('[data-copy]') : null;
     if (copyEl) {
       e.preventDefault();
@@ -3388,6 +3489,7 @@
   window.addEventListener('popstate', function () { renderRoute(); });
 
   async function init() {
+    initPWAListeners();
     try {
       var data = await api('/api/admin/session');
       state.user = data.user;

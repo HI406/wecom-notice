@@ -131,6 +131,9 @@ func (s *Server) registerRoutes() {
 	m := s.mux
 	m.HandleFunc("GET /healthz", s.handleHealthz)
 	m.HandleFunc("GET /favicon.ico", s.handleFavicon)
+	// PWA：清单从根路径提供、Service Worker 必须位于根作用域才能接管全站静态资源。
+	m.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
+	m.HandleFunc("GET /sw.js", s.handleServiceWorker)
 
 	// 静态资源：逐个文件精确注册，避免与 /{route}/callback 动态模式冲突。
 	if entries, err := fs.ReadDir(s.assets, "."); err == nil {
@@ -293,6 +296,41 @@ func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#1f6f5c"/><path d="M9 11h14v9a2 2 0 0 1-2 2h-7l-3.5 3v-3H11a2 2 0 0 1-2-2z" fill="#fff"/></svg>`))
 }
 
+// handleManifest 返回 PWA 应用清单（manifest.webmanifest）。
+//
+// 参数：w 为响应写入器；r 为请求。
+// 返回值：无。
+func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	data, err := fs.ReadFile(s.assets, "manifest.webmanifest")
+	if err != nil {
+		slog.Error("读取 PWA 清单失败", "error", err)
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+// handleServiceWorker 返回根作用域的 Service Worker 脚本，用于 PWA 安装与静态资源离线缓存。
+//
+// 参数：w 为响应写入器；r 为请求。
+// 返回值：无。
+func (s *Server) handleServiceWorker(w http.ResponseWriter, r *http.Request) {
+	data, err := fs.ReadFile(s.assets, "sw.js")
+	if err != nil {
+		slog.Error("读取 Service Worker 失败", "error", err)
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Service-Worker-Allowed", "/")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
 // serveAsset 返回指定的内嵌静态资源。
 //
 // 参数：w 为响应写入器；r 为请求；name 为 static 目录下的文件名。
@@ -331,7 +369,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		// CSP：允许本站资源与阿里云验证码脚本（o.alicdn.com / *.alicdn.com / *.aliyuncs.com）。
-		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' https://o.alicdn.com https://*.alicdn.com; style-src 'self' 'unsafe-inline' https://*.alicdn.com; img-src 'self' data: https://*.alicdn.com; connect-src 'self' https://*.alicdn.com https://*.aliyuncs.com; frame-src https://*.alicdn.com https://*.aliyuncs.com; font-src 'self' data: https://*.alicdn.com; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' https://o.alicdn.com https://*.alicdn.com; style-src 'self' 'unsafe-inline' https://*.alicdn.com; img-src 'self' data: https://*.alicdn.com; connect-src 'self' https://*.alicdn.com https://*.aliyuncs.com; frame-src https://*.alicdn.com https://*.aliyuncs.com; font-src 'self' data: https://*.alicdn.com; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
 		if s.isHTTPS(r) {
 			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}

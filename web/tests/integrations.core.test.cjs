@@ -73,8 +73,21 @@ test('发布资产与模板一致：内容哈希、无重复版本、无旧模�
   assert.equal(assets.filter(n=>/^app\.\d{8}[a-z]?\./.test(n)).length,0); assert.equal(assets.filter(n=>/^signin\.\d{8}/.test(n)).length,0);
   const text=js.toString('utf8'); for(const banned of ['\/api\/admin\/bot\/send','\u5c0f\u767d\u7167\u6284','\u65e7\u811a\u672c\u7684\u63a8\u9001\uff0c\u6a21\u677f']) assert.equal(text.includes(banned),false,banned);
   assert.ok(text.includes('WCIntegrations')); assert.ok(text.includes('WCIntegrationCore')); assert.ok(text.includes('WCOnboardingCore'));
-  const allHtml=['app.html','signin.html','setup.html'].map(n=>fs.readFileSync(path.join(templates,n),'utf8')).join('\n'); for(const m of allHtml.matchAll(/\/assets\/([a-z.0-9]+)\.(js|css)/g)){ assert.ok(fs.existsSync(path.join(staticDir,m[1]+'.'+m[2])),m[0]); }
-  for(const m of allHtml.matchAll(/(?:href|src)="(\/[^"?#]+)"/g)){ assert.ok(fs.existsSync(path.join(staticDir,m[1].slice('/assets/'.length))),m[1]); }
+  const htmlList=['app.html','signin.html','setup.html'].map(n=>fs.readFileSync(path.join(templates,n),'utf8'));
+  for(const one of htmlList){
+    assert.equal((one.match(/\/assets\/theme\.[0-9a-f]{10}\.js/g)||[]).length,1,'each template loads one hashed theme script');
+    const themeRef=one.match(/src="\/assets\/(theme\.[0-9a-f]{10}\.js)"/)[1];
+    const themeBody=fs.readFileSync(path.join(staticDir,themeRef));
+    assert.equal(crypto.createHash('sha256').update(themeBody).digest('hex').slice(0,10),themeRef.split('.')[1]);
+  }
+  const allHtml=htmlList.join('\n'); for(const m of allHtml.matchAll(/\/assets\/([a-z.0-9]+)\.(js|css)/g)){ assert.ok(fs.existsSync(path.join(staticDir,m[1]+'.'+m[2])),m[0]); }
+  for(const m of allHtml.matchAll(/(?:href|src)="(\/[^"?#]+)"/g)){
+    const ref=m[1];
+    const file=ref.startsWith('/assets/') ? path.join(staticDir,ref.slice('/assets/'.length)) : (ref==='/manifest.webmanifest' ? path.join(staticDir,'manifest.webmanifest') : null);
+    assert.ok(file && fs.existsSync(file),ref);
+  }
+  assert.ok(fs.existsSync(path.join(staticDir,'sw.js')),'service worker exists');
+  assert.ok(fs.existsSync(path.join(staticDir,'icon-192.png')) && fs.existsSync(path.join(staticDir,'icon-512.png')),'PWA icons exist');
 });
 
 test('手机端引导不把内部配置名冒充为微信实际会话名，拉取命令使用当前站点', () => {
