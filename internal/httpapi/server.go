@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"wecom-notice/internal/ai"
 	"wecom-notice/internal/auth"
 	"wecom-notice/internal/config"
 	"wecom-notice/internal/media"
@@ -43,6 +44,7 @@ type Server struct {
 	hook     *webhook.Service
 	pipeline *pipeline.Pipeline
 	media    *media.Service
+	ai       *ai.Client
 	limiter  *auth.Limiter
 	mux      *http.ServeMux
 	assets   fs.FS
@@ -79,9 +81,9 @@ type Server struct {
 // New 创建 HTTP 服务并注册所有路由。
 //
 // 参数：cfg 为运行配置；st 为存储；box 为加密盒；wc 为企业微信客户端；hook 为出站 webhook 服务；
-// pl 为入站消息流水线；ms 为媒体存储服务。
+// pl 为入站消息流水线；ms 为媒体存储服务；aiClient 为 AI 客户端（可为 nil）。
 // 返回值：Server 实例；读取内嵌模板失败时返回 error。
-func New(cfg *config.Config, st *store.Store, box *secure.Box, wc *wecom.Client, hook *webhook.Service, pl *pipeline.Pipeline, ms *media.Service) (*Server, error) {
+func New(cfg *config.Config, st *store.Store, box *secure.Box, wc *wecom.Client, hook *webhook.Service, pl *pipeline.Pipeline, ms *media.Service, aiClient *ai.Client) (*Server, error) {
 	s := &Server{
 		cfg:         cfg,
 		store:       st,
@@ -90,6 +92,7 @@ func New(cfg *config.Config, st *store.Store, box *secure.Box, wc *wecom.Client,
 		hook:        hook,
 		pipeline:    pl,
 		media:       ms,
+		ai:          aiClient,
 		limiter:     auth.NewLimiter(5, 15*time.Minute, 15*time.Minute),
 		mux:         http.NewServeMux(),
 		assets:      web.StaticFS(),
@@ -235,6 +238,13 @@ func (s *Server) registerRoutes() {
 	m.HandleFunc("GET /api/admin/settings", s.handleSettingsGet)
 	m.HandleFunc("PUT /api/admin/settings", s.handleSettingsPut)
 	m.HandleFunc("POST /api/admin/detect-public-ip", s.handleDetectPublicIP)
+
+	// AI 辅助（v3.5）：全局设置、测试连接、用量统计与管理员手动摘要。
+	m.HandleFunc("GET /api/admin/ai/settings", s.handleAISettingsGet)
+	m.HandleFunc("PUT /api/admin/ai/settings", s.handleAISettingsPut)
+	m.HandleFunc("POST /api/admin/ai/test", s.handleAITest)
+	m.HandleFunc("GET /api/admin/ai/usage", s.handleAIUsage)
+	m.HandleFunc("POST /api/admin/ai/summary", s.handleAISummary)
 
 	m.HandleFunc("GET /api/admin/users", s.handleUsersList)
 	m.HandleFunc("POST /api/admin/users", s.handleUsersCreate)

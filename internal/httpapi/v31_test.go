@@ -548,8 +548,8 @@ func TestV31CaptchaOutgoingAndExport(t *testing.T) {
 	}
 	envelope := string(data)
 	envMap := decodeMap(t, data)
-	if int(envMap["version"].(float64)) != 3 {
-		t.Fatalf("导出信封版本应为 3: %v", envMap["version"])
+	if int(envMap["version"].(float64)) != 4 {
+		t.Fatalf("导出信封版本应为 4: %v", envMap["version"])
 	}
 	resp, data = e.do("POST", "/api/admin/config/import/preview", map[string]any{"export_data": envelope, "password": exportPassword}, true, nil)
 	if resp.StatusCode != http.StatusOK {

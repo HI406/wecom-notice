@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"wecom-notice/internal/ai"
 	"wecom-notice/internal/media"
 	"wecom-notice/internal/secure"
 	"wecom-notice/internal/store"
@@ -59,18 +60,23 @@ type Pipeline struct {
 	wecom         *wecom.Client
 	hook          *webhook.Service
 	media         *media.Service
+	aiClient      *ai.Client
 	publicBaseURL string
 	queue         chan IncomingJob
 	outQueue      chan outboundJob
+	aiQueue       chan aiJob
 	stopCh        chan struct{}
 	wg            sync.WaitGroup
 	outWG         sync.WaitGroup
+	aiWG          sync.WaitGroup
 	workers       int
 	outWorker     int
+	aiWorkerCount int
 
-	// 关键词规则进程内缓存、冷却与发送者限频状态（单进程部署，修改规则后由管理 API 失效缓存）。
+	// 关键词规则进程内缓存、AI 规则配置缓存、冷却与发送者限频状态（单进程部署，修改规则后由管理 API 失效缓存）。
 	ruleMu        sync.Mutex
 	ruleMap       map[int64][]store.KeywordRule
+	aiCfgMap      map[int64]*store.AIRuleConfig
 	coolMu        sync.Mutex
 	cooldown      map[string]time.Time
 	senderMu      sync.Mutex
@@ -111,10 +117,10 @@ func (p *Pipeline) QueueStats() QueueStats {
 // New 创建消息处理流水线。
 //
 // 参数：st 为存储层；box 为凭据加解密盒；wc 为企业微信客户端（用于自动回复与媒体下载）；hook 为出站 webhook 服务；
-// ms 为媒体存储服务；publicBaseURL 为站点对外根地址（用于生成图片签名下载链接）；
+// ms 为媒体存储服务；aiClient 为 AI 客户端（可为 nil，表示不启用 AI 能力）；publicBaseURL 为站点对外根地址（用于生成图片签名下载链接）；
 // workers 为入站 worker 数；queueSize 为入站队列容量。
 // 返回值：流水线实例（需调用 Start 启动）。
-func New(st *store.Store, box *secure.Box, wc *wecom.Client, hook *webhook.Service, ms *media.Service, publicBaseURL string, workers, queueSize int) *Pipeline {
+func New(st *store.Store, box *secure.Box, wc *wecom.Client, hook *webhook.Service, ms *media.Service, aiClient *ai.Client, publicBaseURL string, workers, queueSize int) *Pipeline {
 	if workers <= 0 {
 		workers = 8
 	}
@@ -127,15 +133,19 @@ func New(st *store.Store, box *secure.Box, wc *wecom.Client, hook *webhook.Servi
 		wecom:         wc,
 		hook:          hook,
 		media:         ms,
+		aiClient:      aiClient,
 		publicBaseURL: strings.TrimRight(publicBaseURL, "/"),
 		queue:         make(chan IncomingJob, queueSize),
 		outQueue:      make(chan outboundJob, 200),
+		aiQueue:       make(chan aiJob, 8),
 		queueCap:      queueSize,
 		outQueueCap:   200,
 		stopCh:        make(chan struct{}),
 		workers:       workers,
 		outWorker:     4,
+		aiWorkerCount: 2,
 		ruleMap:       make(map[int64][]store.KeywordRule),
+		aiCfgMap:      make(map[int64]*store.AIRuleConfig),
 		cooldown:      make(map[string]time.Time),
 		senderReplies: make(map[string][]time.Time),
 		now:           time.Now,
@@ -151,6 +161,10 @@ func (p *Pipeline) Start() {
 		p.wg.Add(1)
 		go p.worker()
 	}
+	for i := 0; i < p.aiWorkerCount; i++ {
+		p.aiWG.Add(1)
+		go p.aiWorker()
+	}
 	for i := 0; i < p.outWorker; i++ {
 		p.outWG.Add(1)
 		go p.outboundWorker()
@@ -165,7 +179,9 @@ func (p *Pipeline) Stop() {
 	close(p.stopCh)
 	close(p.queue)
 	p.wg.Wait()
-	// 入站 worker 全部退出后再关闭出站队列，避免向已关闭队列发送。
+	// 入站 worker 全部退出后再关闭 AI 与出站队列，避免向已关闭队列发送。
+	close(p.aiQueue)
+	p.aiWG.Wait()
 	close(p.outQueue)
 	p.outWG.Wait()
 }
@@ -191,11 +207,35 @@ func (p *Pipeline) Enqueue(job IncomingJob) bool {
 func (p *Pipeline) InvalidateKeywordRules(botID int64) {
 	p.ruleMu.Lock()
 	defer p.ruleMu.Unlock()
+	// 规则 AI 配置缓存条目较少，任意规则或 AI 设置变更时整体清空最安全。
+	p.aiCfgMap = make(map[int64]*store.AIRuleConfig)
 	if botID <= 0 {
 		p.ruleMap = make(map[int64][]store.KeywordRule)
 		return
 	}
 	delete(p.ruleMap, botID)
+}
+
+// getAIRuleConfig 读取规则的 AI 配置（优先命中进程内缓存）。
+//
+// 参数：ruleID 为规则 ID。
+// 返回值：AI 配置；查询失败返回 nil。
+func (p *Pipeline) getAIRuleConfig(ruleID int64) *store.AIRuleConfig {
+	p.ruleMu.Lock()
+	cached, ok := p.aiCfgMap[ruleID]
+	p.ruleMu.Unlock()
+	if ok {
+		return cached
+	}
+	cfg, err := p.store.GetAIRuleConfig(ruleID)
+	if err != nil {
+		slog.Error("读取规则 AI 配置失败", "error", err, "rule_id", ruleID)
+		return nil
+	}
+	p.ruleMu.Lock()
+	p.aiCfgMap[ruleID] = cfg
+	p.ruleMu.Unlock()
+	return cfg
 }
 
 // getKeywordRules 读取机器人的关键词规则（优先命中进程内缓存，减少每条入站消息的数据库查询）。
@@ -528,6 +568,12 @@ func (p *Pipeline) handleAutoReply(job IncomingJob, inboundID int64) (*webhook.A
 	replyURL := RenderTemplate(rule.ReplyURL, vars)
 	replyBtnTxt := RenderTemplate(rule.ReplyBtnTxt, vars)
 	extraMap := map[string]any{"rule_id": rule.ID, "rule_name": rule.Name}
+
+	// 规则级 AI 回复：仅当全局 AI 已启用、已同意且配置完整时走 AI 异步生成；否则走原有静态回复。
+	if aiCfg := p.getAIRuleConfig(rule.ID); aiCfg != nil && aiCfg.Enabled && p.aiClient != nil && p.aiClient.IsEnabled() {
+		return p.handleAIReply(bot, job, inboundID, rule, aiCfg, vars,
+			replyContent, replyTitle, replyDescription, replyURL, replyBtnTxt, suppress, now)
+	}
 
 	if verifyErr := validateRenderedReply(rule.ReplyType, replyContent, replyTitle, replyDescription, replyURL, replyBtnTxt); verifyErr != nil {
 		slog.Warn("自动回复渲染后校验失败", "error", verifyErr, "bot_id", bot.ID, "rule_id", rule.ID)

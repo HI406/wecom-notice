@@ -176,6 +176,15 @@ func (s *Server) handleKeywordsList(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "查询自动回复规则失败")
 		return
 	}
+	if aiConfigs, aerr := s.store.ListAIRuleConfigsByBot(bot.ID); aerr != nil {
+		slog.Warn("读取规则 AI 配置失败", "error", aerr, "bot_id", bot.ID)
+	} else {
+		for i := range rules {
+			if cfg, ok := aiConfigs[rules[i].ID]; ok {
+				rules[i].AI = cfg
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"bot_id": bot.ID, "rules": rules, "max_rules": maxKeywordRulesPerBot})
 }
 
@@ -193,21 +202,22 @@ func (s *Server) handleKeywordsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name             string   `json:"name"`
-		Enabled          *bool    `json:"enabled"`
-		Priority         *int     `json:"priority"`
-		MatchType        string   `json:"match_type"`
-		TriggerType      string   `json:"trigger_type"`
-		CaseInsensitive  *bool    `json:"case_insensitive"`
-		Keywords         []string `json:"keywords"`
-		ForwardWebhook   *bool    `json:"forward_webhook"`
-		ReplyType        string   `json:"reply_type"`
-		ReplyContent     string   `json:"reply_content"`
-		ReplyTitle       string   `json:"reply_title"`
-		ReplyDescription string   `json:"reply_description"`
-		ReplyURL         string   `json:"reply_url"`
-		ReplyBtnTxt      string   `json:"reply_btntxt"`
-		CooldownSec      *int     `json:"cooldown_sec"`
+		Name             string               `json:"name"`
+		Enabled          *bool                `json:"enabled"`
+		Priority         *int                 `json:"priority"`
+		MatchType        string               `json:"match_type"`
+		TriggerType      string               `json:"trigger_type"`
+		CaseInsensitive  *bool                `json:"case_insensitive"`
+		Keywords         []string             `json:"keywords"`
+		ForwardWebhook   *bool                `json:"forward_webhook"`
+		ReplyType        string               `json:"reply_type"`
+		ReplyContent     string               `json:"reply_content"`
+		ReplyTitle       string               `json:"reply_title"`
+		ReplyDescription string               `json:"reply_description"`
+		ReplyURL         string               `json:"reply_url"`
+		ReplyBtnTxt      string               `json:"reply_btntxt"`
+		CooldownSec      *int                 `json:"cooldown_sec"`
+		AI               *aiRuleConfigRequest `json:"ai"`
 	}
 	if !decodeJSON(w, r, &req, 256<<10) {
 		return
@@ -264,13 +274,35 @@ func (s *Server) handleKeywordsCreate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// 创建规则前先校验 AI 配置，避免保存后才发现非法。
+	var aiCfg *store.AIRuleConfig
+	if req.AI != nil {
+		aiCfg = mergeAIRuleConfig(nil, req.AI)
+		if err := validateAIRuleConfig(aiCfg, rule.ReplyType); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	created, err := s.store.CreateKeywordRule(rule)
 	if err != nil {
 		slog.Error("创建自动回复规则失败", "error", err, "bot_id", bot.ID)
 		writeErr(w, http.StatusInternalServerError, "保存自动回复规则失败")
 		return
 	}
+	if aiCfg != nil {
+		aiCfg.RuleID = created.ID
+		if err := s.store.SaveAIRuleConfig(aiCfg); err != nil {
+			slog.Error("保存规则 AI 配置失败", "error", err, "rule_id", created.ID)
+			_ = s.store.DeleteKeywordRule(created.ID)
+			writeErr(w, http.StatusInternalServerError, "保存自动回复规则失败")
+			return
+		}
+		created.AI = aiCfg
+	}
 	s.pipeline.InvalidateKeywordRules(bot.ID)
+	if s.ai != nil {
+		s.ai.ClearCache()
+	}
 	s.audit(user.Username, "keyword_created", "新建自动回复规则「"+created.Name+"」（"+bot.Name+"）", clientIP(r))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "rule": created})
 }
@@ -304,24 +336,35 @@ func (s *Server) handleKeywordUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name             *string   `json:"name"`
-		Enabled          *bool     `json:"enabled"`
-		Priority         *int      `json:"priority"`
-		MatchType        *string   `json:"match_type"`
-		TriggerType      *string   `json:"trigger_type"`
-		CaseInsensitive  *bool     `json:"case_insensitive"`
-		Keywords         *[]string `json:"keywords"`
-		ForwardWebhook   *bool     `json:"forward_webhook"`
-		ReplyType        *string   `json:"reply_type"`
-		ReplyContent     *string   `json:"reply_content"`
-		ReplyTitle       *string   `json:"reply_title"`
-		ReplyDescription *string   `json:"reply_description"`
-		ReplyURL         *string   `json:"reply_url"`
-		ReplyBtnTxt      *string   `json:"reply_btntxt"`
-		CooldownSec      *int      `json:"cooldown_sec"`
+		Name             *string              `json:"name"`
+		Enabled          *bool                `json:"enabled"`
+		Priority         *int                 `json:"priority"`
+		MatchType        *string              `json:"match_type"`
+		TriggerType      *string              `json:"trigger_type"`
+		CaseInsensitive  *bool                `json:"case_insensitive"`
+		Keywords         *[]string            `json:"keywords"`
+		ForwardWebhook   *bool                `json:"forward_webhook"`
+		ReplyType        *string              `json:"reply_type"`
+		ReplyContent     *string              `json:"reply_content"`
+		ReplyTitle       *string              `json:"reply_title"`
+		ReplyDescription *string              `json:"reply_description"`
+		ReplyURL         *string              `json:"reply_url"`
+		ReplyBtnTxt      *string              `json:"reply_btntxt"`
+		CooldownSec      *int                 `json:"cooldown_sec"`
+		AI               *aiRuleConfigRequest `json:"ai"`
 	}
 	if !decodeJSON(w, r, &req, 256<<10) {
 		return
+	}
+	var aiBase *store.AIRuleConfig
+	if req.AI != nil {
+		currentAI, lerr := s.store.GetAIRuleConfig(rule.ID)
+		if lerr != nil {
+			slog.Error("读取规则 AI 配置失败", "error", lerr, "rule_id", rule.ID)
+			writeErr(w, http.StatusInternalServerError, "读取规则 AI 配置失败")
+			return
+		}
+		aiBase = currentAI
 	}
 	if req.Name != nil {
 		rule.Name = *req.Name
@@ -372,12 +415,32 @@ func (s *Server) handleKeywordUpdate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	var aiCfg *store.AIRuleConfig
+	if req.AI != nil {
+		aiCfg = mergeAIRuleConfig(aiBase, req.AI)
+		aiCfg.RuleID = rule.ID
+		if err := validateAIRuleConfig(aiCfg, rule.ReplyType); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	if err := s.store.UpdateKeywordRule(rule); err != nil {
 		slog.Error("更新自动回复规则失败", "error", err, "rule_id", rule.ID)
 		writeErr(w, http.StatusInternalServerError, "保存自动回复规则失败")
 		return
 	}
+	if aiCfg != nil {
+		if err := s.store.SaveAIRuleConfig(aiCfg); err != nil {
+			slog.Error("保存规则 AI 配置失败", "error", err, "rule_id", rule.ID)
+			writeErr(w, http.StatusInternalServerError, "保存自动回复规则失败")
+			return
+		}
+		rule.AI = aiCfg
+	}
 	s.pipeline.InvalidateKeywordRules(rule.BotID)
+	if s.ai != nil {
+		s.ai.ClearCache()
+	}
 	s.audit(user.Username, "keyword_updated", "修改自动回复规则「"+rule.Name+"」（"+bot.Name+"）", clientIP(r))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "rule": rule})
 }
@@ -410,7 +473,11 @@ func (s *Server) handleKeywordDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "删除自动回复规则失败")
 		return
 	}
+	_ = s.store.DeleteAIRuleConfig(id)
 	s.pipeline.InvalidateKeywordRules(rule.BotID)
+	if s.ai != nil {
+		s.ai.ClearCache()
+	}
 	s.audit(user.Username, "keyword_deleted", "删除自动回复规则「"+rule.Name+"」", clientIP(r))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -462,7 +529,22 @@ func (s *Server) handleKeywordDuplicate(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, "复制自动回复规则失败")
 		return
 	}
+	// 复制规则时一并复制规则级 AI 配置。
+	if configs, cerr := s.store.ListAIRuleConfigsByBot(rule.BotID); cerr == nil {
+		if cfg, ok := configs[rule.ID]; ok {
+			copiedCfg := *cfg
+			copiedCfg.RuleID = created.ID
+			if serr := s.store.SaveAIRuleConfig(&copiedCfg); serr != nil {
+				slog.Error("复制规则 AI 配置失败", "error", serr, "rule_id", created.ID)
+			} else {
+				created.AI = &copiedCfg
+			}
+		}
+	}
 	s.pipeline.InvalidateKeywordRules(bot.ID)
+	if s.ai != nil {
+		s.ai.ClearCache()
+	}
 	s.audit(user.Username, "keyword_duplicated", "复制自动回复规则「"+rule.Name+"」为「"+created.Name+"」（"+bot.Name+"）", clientIP(r))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "rule": created})
 }

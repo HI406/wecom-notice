@@ -312,6 +312,16 @@ func (s *Store) GetMessage(id int64) (*Message, error) {
 	return m, nil
 }
 
+// UpdateMessageOutbound 更新异步生成的出站消息内容、类型、扩展信息与状态（用于 AI 自动回复完成后回写）。
+//
+// 参数：id 为消息 ID；msgType 为最终消息类型；content 为最终内容；extra 为扩展信息 JSON；status 为新状态；errMsg 为错误原因。
+// 返回值：更新失败返回 error。
+func (s *Store) UpdateMessageOutbound(id int64, msgType, content, extra, status, errMsg string) error {
+	_, err := s.db.Exec(`UPDATE messages SET msg_type=?, content=?, extra=?, status=?, error=? WHERE id=?`,
+		msgType, content, extra, status, errMsg, id)
+	return err
+}
+
 // UpdateMessageStatus 更新消息的发送状态与错误原因（用于异步自动回复发送完成后回写）。
 //
 // 参数：id 为消息 ID；status 为 new 状态（sent/failed 等）；errMsg 为错误原因（成功时为空）。

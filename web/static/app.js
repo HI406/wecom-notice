@@ -394,6 +394,7 @@
   function deliveryBadge(m) {
     if (m.direction === 'out') {
       if (m.status === 'failed') return '<span class="badge err" title="' + esc(m.error || '') + '">发送失败</span>';
+      if (m.status === 'generating') return '<span class="badge warn">AI 生成中</span>';
       return '<span class="badge ok">已发送</span>';
     }
     var st = m.delivery_status || '';
@@ -1721,6 +1722,106 @@
 
   /* ---------------- 消息记录页 ---------------- */
 
+  /* 按 UTF-8 字节上限安全截断字符串（用于发送摘要前对齐企业微信 2048 字节限制）。 */
+  function truncateBytesJS(text, maxBytes) {
+    var encoder = new TextEncoder();
+    if (encoder.encode(text).length <= maxBytes) return text;
+    var chars = Array.from(text);
+    var out = '';
+    for (var i = 0; i < chars.length; i++) {
+      var next = out + chars[i];
+      if (encoder.encode(next).length > maxBytes) break;
+      out = next;
+    }
+    return out.replace(/\s+$/, '');
+  }
+
+  /* 打开管理员手动 AI 消息摘要弹窗：生成预览并可选发送到指定机器人的默认接收对象。 */
+  function openAISummaryModal(bots) {
+    var defaultBotId = state.messages.botId ? String(state.messages.botId) : (bots.length ? String(bots[0].id) : '0');
+    var botOptions = '<option value="0"' + (defaultBotId === '0' ? ' selected' : '') + '>全部机器人（仅摘要，不可发送）</option>' +
+      bots.map(function (b) {
+        return '<option value="' + b.id + '"' + (String(b.id) === defaultBotId ? ' selected' : '') + '>' + esc(b.name) + '（/' + esc(b.route_suffix) + '）</option>';
+      }).join('');
+    openModal({
+      title: 'AI 消息摘要',
+      wide: true,
+      bodyHtml:
+        '<p class="hint">由管理员手动触发，需先在「系统设置 → AI 辅助」启用 AI 并勾选知情同意。生成时会将所选范围内的文本消息发送给 AI 服务商；结果仅在此预览，不会自动发送。</p>' +
+        '<div class="form-grid"><div class="field"><label for="ai-summary-range">时间范围（Asia/Shanghai）</label>' +
+        '<select class="select" id="ai-summary-range"><option value="today">今天</option><option value="yesterday">昨天</option><option value="7d">最近 7 天</option></select></div>' +
+        '<div class="field"><label for="ai-summary-bot">机器人范围 / 发送目标</label><select class="select" id="ai-summary-bot">' + botOptions + '</select></div></div>' +
+        '<div class="form-actions"><button class="btn btn-primary" type="button" id="ai-summary-run">' + icon('wizard', 15) + '生成摘要</button></div>' +
+        '<div class="form-error" id="ai-summary-error" role="alert"><span id="ai-summary-error-text"></span></div>' +
+        '<div id="ai-summary-meta" class="small muted mt-8"></div>' +
+        '<div class="field mt-8"><label for="ai-summary-text">摘要结果（可编辑）</label><textarea class="textarea" id="ai-summary-text" rows="12" placeholder="点击「生成摘要」后在此预览结果"></textarea></div>' +
+        '<div class="form-actions"><button class="btn btn-soft" type="button" id="ai-summary-send" disabled>' + icon('send', 15) + '发送到微信</button>' +
+        '<span class="small muted">发送到所选机器人的默认接收对象（纯文本，最多 2048 字节）</span></div>',
+      footerHtml: '<button class="btn btn-ghost" type="button" data-modal-close>关闭</button>'
+    });
+    var rangeEl = document.getElementById('ai-summary-range');
+    var botEl = document.getElementById('ai-summary-bot');
+    var runBtn = document.getElementById('ai-summary-run');
+    var sendBtn = document.getElementById('ai-summary-send');
+    var errorBox = document.getElementById('ai-summary-error');
+    var errorText = document.getElementById('ai-summary-error-text');
+    var metaEl = document.getElementById('ai-summary-meta');
+    var textEl = document.getElementById('ai-summary-text');
+    var rangeLabels = { today: '今天', yesterday: '昨天', '7d': '最近 7 天' };
+    function syncSendState() {
+      sendBtn.disabled = !textEl.value.trim();
+    }
+    textEl.addEventListener('input', syncSendState);
+    runBtn.addEventListener('click', async function () {
+      errorBox.classList.remove('show');
+      runBtn.disabled = true;
+      metaEl.textContent = '正在生成摘要，请稍候…';
+      try {
+        var res = await api('/api/admin/ai/summary', {
+          method: 'POST',
+          body: { range: rangeEl.value, bot_id: Number(botEl.value) || 0 }
+        });
+        textEl.value = res.text || '';
+        syncSendState();
+        var usage = res.usage || {};
+        metaEl.textContent = '范围：' + (rangeLabels[res.range] || res.range) + ' · 纳入 ' + (res.message_count || 0) + ' 条消息' +
+          (res.truncated ? '（已截断部分较早消息）' : '') + ' · 模型 ' + (res.model || '—') +
+          ' · tokens ' + (usage.prompt_tokens || 0) + '/' + (usage.completion_tokens || 0);
+        toast('摘要已生成', 'ok');
+      } catch (e) {
+        metaEl.textContent = '';
+        errorText.textContent = e.message;
+        errorBox.classList.add('show');
+      } finally { runBtn.disabled = false; }
+    });
+    sendBtn.addEventListener('click', async function () {
+      errorBox.classList.remove('show');
+      var botId = Number(botEl.value) || 0;
+      if (!botId) {
+        errorText.textContent = '发送到微信前请选择具体机器人';
+        errorBox.classList.add('show');
+        return;
+      }
+      var text = textEl.value.trim();
+      if (!text) { toast('摘要内容为空，无法发送', 'warn'); return; }
+      var sendText = truncateBytesJS(text, 2048);
+      var target = bots.find(function (b) { return b.id === botId; });
+      var targetName = target ? target.name : ('#' + botId);
+      if (!window.confirm('确认把摘要发送到「' + targetName + '」的默认接收对象？' + (sendText.length !== text.length ? '\n\n内容超过 2048 字节，将截断后发送。' : ''))) {
+        return;
+      }
+      sendBtn.disabled = true;
+      try {
+        await api(botPath(botId, '/test-send'), { method: 'POST', body: { msg_type: 'text', msg: sendText } });
+        toast('摘要已发送到微信', 'ok');
+        metaEl.textContent = (metaEl.textContent ? metaEl.textContent + ' · ' : '') + '已发送到「' + targetName + '」';
+      } catch (e) {
+        errorText.textContent = e.message;
+        errorBox.classList.add('show');
+      } finally { syncSendState(); }
+    });
+  }
+
   async function renderMessagesPage() {
     var view = viewEl();
     var qBot = queryParam('bot');
@@ -1749,7 +1850,9 @@
     var mediaSelect = '<select class="select" id="msg-media" aria-label="媒体筛选"><option value="">全部消息</option><option value="1"' + (state.messages.hasMedia ? ' selected' : '') + '>仅含媒体</option></select>';
     view.innerHTML =
       '<div class="page-head"><div><h1>消息记录</h1><p>所有推送出去的消息和从微信收到的回复都会保存在这里；点击任意一行可查看详情与关联回复。</p></div>' +
-      '<div class="flex gap-8 wrap"><button class="btn btn-ghost btn-sm" type="button" id="msg-export-csv">导出 CSV</button><button class="btn btn-ghost btn-sm" type="button" id="msg-export-json">导出 JSON</button><button class="btn btn-ghost btn-sm" type="button" id="msg-refresh">' + icon('refresh', 15) + '刷新</button></div></div>' +
+      '<div class="flex gap-8 wrap">' +
+      (state.user && state.user.role === 'admin' ? '<button class="btn btn-soft btn-sm" type="button" id="msg-ai-summary">' + icon('wizard', 15) + 'AI 摘要</button>' : '') +
+      '<button class="btn btn-ghost btn-sm" type="button" id="msg-export-csv">导出 CSV</button><button class="btn btn-ghost btn-sm" type="button" id="msg-export-json">导出 JSON</button><button class="btn btn-ghost btn-sm" type="button" id="msg-refresh">' + icon('refresh', 15) + '刷新</button></div></div>' +
       '<div class="card">' +
       '<form id="msg-filter" class="toolbar" role="search">' +
       '<div class="search-box">' + icon('search', 16).replace('class="icon"', 'class="icon search-icon"') + '<input class="input" id="msg-q" placeholder="搜索消息内容…" value="' + esc(state.messages.q) + '"></div>' +
@@ -1887,6 +1990,10 @@
       loadMessages();
     });
     document.getElementById('msg-refresh').addEventListener('click', function () { readFilters(); loadMessages(); });
+    var aiSummaryBtn = document.getElementById('msg-ai-summary');
+    if (aiSummaryBtn) {
+      aiSummaryBtn.addEventListener('click', function () { openAISummaryModal(bots); });
+    }
 
     loadMessages();
     var poll = setInterval(function () {
@@ -2403,6 +2510,7 @@
         var meta = esc(MATCH_TYPE_LABELS[r.match_type] || r.match_type) + ' · ' + esc(TRIGGER_TYPE_LABELS[r.trigger_type || 'text'] || r.trigger_type || 'text');
         if (r.match_type !== 'regex' && r.match_type !== 'all') meta += r.case_insensitive ? ' · 忽略大小写' : ' · 区分大小写';
         if (r.forward_webhook === false) meta += ' · <span style="color:var(--danger)">不转发后端</span>';
+        if (r.ai && r.ai.enabled) meta += ' · <span class="badge accent">AI 生成</span>';
         var moveBtns = '<button class="btn btn-ghost btn-sm" type="button" data-rule-move-up="' + idx + '"' + (idx === 0 ? ' disabled' : '') + ' title="上移">↑</button>' +
           '<button class="btn btn-ghost btn-sm" type="button" data-rule-move-down="' + idx + '"' + (idx === rules.length - 1 ? ' disabled' : '') + ' title="下移">↓</button>';
         return '<tr>' +
@@ -2576,6 +2684,7 @@
       case_insensitive: true, keywords: [], forward_webhook: true, reply_type: 'text',
       reply_content: '', reply_title: '', reply_description: '', reply_url: '', reply_btntxt: '', cooldown_sec: 3
     };
+    var ai = r.ai || { enabled: false, system_prompt: '', knowledge_text: '', context_messages: 6, fallback_reply: '' };
     var keywordText = (r.keywords || []).join('\n');
     var varButtons = ['{{content}}', '{{sender}}', '{{date}}', '{{time}}', '{{match0}}', '{{match1}}', '{{match2}}'].map(function (v) {
       return '<button class="btn btn-ghost btn-sm" type="button" data-rule-var="' + esc(v) + '">' + esc(v) + '</button>';
@@ -2616,6 +2725,14 @@
         '<label class="switch"><input type="checkbox" id="rule-ci"' + (r.case_insensitive ? ' checked' : '') + '><span class="switch-track"></span><span>忽略英文大小写</span></label>' +
         '<label class="switch"><input type="checkbox" id="rule-forward"' + (r.forward_webhook !== false ? ' checked' : '') + '><span class="switch-track"></span><span>命中后仍转发到后端</span></label>' +
         '</div></div></div>' +
+        '<div class="card" style="box-shadow:none;margin-bottom:0" id="rule-ai-card"><div class="card-head"><div><h3 class="card-title">AI 生成回复（可选）</h3><p class="card-sub">需管理员在「系统设置 → AI 辅助」中启用并同意；命中规则时结合提示词、参考知识与同发送者近期对话生成回复。未启用或调用失败时使用上方静态回复 / 下方备用回复，失败原因只记录在消息记录中，不会发给微信用户。</p></div>' +
+        '<label class="switch"><input type="checkbox" id="rule-ai-enabled"' + (ai.enabled ? ' checked' : '') + '><span class="switch-track"></span><span>启用 AI 回复</span></label></div>' +
+        '<div id="rule-ai-panel">' +
+        '<div class="field"><label for="rule-ai-prompt">系统提示词（留空使用默认简洁客服提示词）</label><textarea class="textarea" id="rule-ai-prompt" rows="2" maxlength="4000" placeholder="例如：你是企业微信客服助理，请用中文简洁回答，不要编造不知道的信息。">' + esc(ai.system_prompt || '') + '</textarea></div>' +
+        '<div class="field"><label for="rule-ai-knowledge">参考知识（可选，最多 8000 字）</label><textarea class="textarea" id="rule-ai-knowledge" rows="3" maxlength="8000" placeholder="例如：退款政策、常见问题答案、产品说明…">' + esc(ai.knowledge_text || '') + '</textarea></div>' +
+        '<div class="form-grid"><div class="field"><label for="rule-ai-context">携带近期上下文消息条数（0～20，0 表示只发送当前消息）</label><input class="input mono" id="rule-ai-context" inputmode="numeric" value="' + esc(ai.context_messages === undefined || ai.context_messages === null ? 6 : ai.context_messages) + '"></div>' +
+        '<div class="field"><label for="rule-ai-fallback">AI 失败备用回复（可选，留空则使用上方静态回复；最多 2048 字节）</label><textarea class="textarea" id="rule-ai-fallback" rows="2" maxlength="2048" placeholder="例如：抱歉，智能助手暂时不可用，请稍后再试。">' + esc(ai.fallback_reply || '') + '</textarea></div></div>' +
+        '<p class="hint" id="rule-ai-hint">AI 结果按纯文本发送并截断到企业微信 2048 字节上限；每日调用上限、超时与并发限制在「系统设置 → AI 辅助」中统一配置。</p></div></div>' +
         '<div class="card" style="box-shadow:none;margin-bottom:0"><div class="card-head"><div><h3 class="card-title">测试匹配</h3><p class="card-sub">' + (isEdit ? '用已保存的规则测试这条消息会命中哪条规则（不发送消息）。' : '保存规则后可在此测试已保存的规则匹配效果（不发送消息）。') + '</p></div></div>' +
         '<div class="copy-row"><select class="select" id="rule-test-msgtype" style="max-width:130px"><option value="text">文本消息</option><option value="image">图片消息</option></select>' +
         '<input class="input" id="rule-test-input" placeholder="输入样例文本，回车测试"><button class="btn btn-soft" type="button" id="rule-test-btn">测试</button></div>' +
@@ -2637,6 +2754,13 @@
     var replyHint = document.getElementById('rule-reply-hint');
     var cardTitleEl = document.getElementById('rule-card-title');
     var cardDescEl = document.getElementById('rule-card-desc');
+    var aiEnabledEl = document.getElementById('rule-ai-enabled');
+    var aiPanelEl = document.getElementById('rule-ai-panel');
+    var aiPromptEl = document.getElementById('rule-ai-prompt');
+    var aiKnowledgeEl = document.getElementById('rule-ai-knowledge');
+    var aiContextEl = document.getElementById('rule-ai-context');
+    var aiFallbackEl = document.getElementById('rule-ai-fallback');
+    var aiHintEl = document.getElementById('rule-ai-hint');
     var lastReplyField = replyEl;
     matchEl.value = r.match_type || 'contains';
     triggerEl.value = r.trigger_type || 'text';
@@ -2663,6 +2787,13 @@
       textPanel.style.display = (replyType === 'text' || replyType === 'markdown') ? '' : 'none';
       cardPanel.style.display = replyType === 'textcard' ? '' : 'none';
       markdownHint.style.display = replyType === 'markdown' ? '' : 'none';
+      if (aiEnabledEl && aiPanelEl && aiHintEl) {
+        var isCard = replyType === 'textcard';
+        aiEnabledEl.disabled = isCard;
+        if (isCard) aiEnabledEl.checked = false;
+        aiPanelEl.style.opacity = isCard ? '.55' : '';
+        aiHintEl.textContent = isCard ? '链接卡片规则不支持 AI 生成回复，请改用文本或 Markdown 回复类型。' : 'AI 结果按纯文本发送并截断到企业微信 2048 字节上限；每日调用上限、超时与并发限制在「系统设置 → AI 辅助」中统一配置。';
+      }
       updateReplyHint();
     }
     matchEl.addEventListener('change', updateVisibility);
@@ -2770,6 +2901,18 @@
       if (isNaN(priority)) priority = 100;
       var cooldown = Number(document.getElementById('rule-cooldown').value.trim());
       if (isNaN(cooldown)) cooldown = 3;
+      var aiContext = Number(aiContextEl.value.trim());
+      if (aiContextEl.value.trim() === '' || isNaN(aiContext) || aiContext < 0 || aiContext > 20) {
+        errText.textContent = 'AI 上下文消息条数应为 0～20 的整数（0 表示只发送当前消息）';
+        errBox.classList.add('show');
+        return;
+      }
+      var aiFallbackVal = aiFallbackEl.value.trim();
+      if (new TextEncoder().encode(aiFallbackVal).length > 2048) {
+        errText.textContent = 'AI 备用回复超过企业微信文本长度限制（最多 2048 字节）';
+        errBox.classList.add('show');
+        return;
+      }
       var payload = {
         name: document.getElementById('rule-name').value.trim(),
         enabled: document.getElementById('rule-enabled').checked,
@@ -2785,7 +2928,14 @@
         reply_description: replyType === 'textcard' ? cardDesc : '',
         reply_url: replyType === 'textcard' ? cardUrl : '',
         reply_btntxt: replyType === 'textcard' ? cardBtn : '',
-        cooldown_sec: cooldown
+        cooldown_sec: cooldown,
+        ai: {
+          enabled: replyType !== 'textcard' && aiEnabledEl.checked,
+          system_prompt: aiPromptEl.value.trim(),
+          knowledge_text: aiKnowledgeEl.value.trim(),
+          context_messages: aiContext,
+          fallback_reply: aiFallbackVal
+        }
       };
       btn.disabled = true;
       try {
@@ -3347,13 +3497,57 @@
   async function renderSettingsPage() {
     var view = viewEl();
     view.innerHTML = loadingHTML();
-    var cfg, sessions = [], storage = null;
+    var cfg, sessions = [], storage = null, aiData = null, aiUsageData = null;
     try {
-      var settingsResults = await Promise.all([api('/api/admin/settings'), api('/api/admin/sessions'), api('/api/admin/media/storage').catch(function () { return null; })]);
+      var settingsResults = await Promise.all([
+        api('/api/admin/settings'),
+        api('/api/admin/sessions'),
+        api('/api/admin/media/storage').catch(function () { return null; }),
+        api('/api/admin/ai/settings').catch(function () { return null; }),
+        api('/api/admin/ai/usage').catch(function () { return null; })
+      ]);
       cfg = settingsResults[0];
       sessions = (settingsResults[1] && settingsResults[1].sessions) || [];
       storage = settingsResults[2];
+      aiData = settingsResults[3];
+      aiUsageData = settingsResults[4];
     } catch (e) { view.innerHTML = errorHTML(e.message); return; }
+
+    var aiCfg = (aiData && aiData.settings) || null;
+    var aiHTML = '';
+    if (!aiCfg) {
+      aiHTML = '<div class="card"><div class="card-head"><div><h3 class="card-title">AI 辅助（OpenAI 兼容接口）</h3></div></div>' +
+        '<div class="callout err">' + icon('warning', 17) + '<div>AI 设置加载失败，请刷新页面重试。</div></div></div>';
+    } else {
+      var aiToday = (aiUsageData && aiUsageData.today) || {};
+      var aiDays = (aiUsageData && aiUsageData.days) || [];
+      var aiUsageRows = aiDays.map(function (d) {
+        return '<tr><td class="mono">' + esc(d.day) + '</td><td>' + (d.calls || 0) + '</td><td>' + (d.failures || 0) + '</td><td>' + (d.prompt_tokens || 0) + '</td><td>' + (d.completion_tokens || 0) + '</td></tr>';
+      }).join('');
+      aiHTML =
+        '<div class="card" id="ai-card"><div class="card-head"><div><h3 class="card-title">AI 辅助（OpenAI 兼容接口）</h3><p class="card-sub">默认关闭。启用后，命中「启用 AI 回复」的关键词规则时，会把用户消息、近期上下文、规则提示词与参考知识发送给你配置的 AI 服务商；也可由管理员在消息记录页手动生成摘要。API Key 加密保存且不会回显，导出配置不包含 Key，日志不记录消息正文与密钥。</p></div><div>' +
+        (aiCfg.enabled ? '<span class="badge ok">已启用</span>' : '<span class="badge">未启用</span>') + '</div></div>' +
+        '<div class="field"><label>总开关</label><label class="switch"><input type="checkbox" id="ai-enabled"' + (aiCfg.enabled ? ' checked' : '') + '><span class="switch-track"></span><span>启用 AI 功能</span></label></div>' +
+        '<div class="field"><label>知情同意（启用前必须勾选）</label><label class="switch"><input type="checkbox" id="ai-consent"' + (aiCfg.consent ? ' checked' : '') + '><span class="switch-track"></span><span>我已知悉并同意：启用后消息内容与提示词会发送给所选 AI 服务商</span></label></div>' +
+        '<div class="form-grid"><div class="field"><label for="ai-base-url">Base URL（OpenAI 兼容接口，仅 http/https）</label><input class="input mono" id="ai-base-url" value="' + esc(aiCfg.base_url || '') + '" placeholder="https://api.deepseek.com/v1"></div>' +
+        '<div class="field"><label for="ai-model">模型名称</label><input class="input mono" id="ai-model" value="' + esc(aiCfg.model || '') + '" placeholder="deepseek-chat"></div></div>' +
+        '<div class="field"><label for="ai-api-key">API Key（' + (aiCfg.api_key_configured ? '已保存，留空保持不变' : '尚未配置') + '）</label>' +
+        '<input class="input mono" id="ai-api-key" type="password" autocomplete="new-password" placeholder="' + (aiCfg.api_key_configured ? '已保存（不会回显），留空保持不变' : '例如 sk-xxxxxxxx') + '">' +
+        (aiCfg.api_key_configured ? '<label class="switch mt-8"><input type="checkbox" id="ai-clear-key"><span class="switch-track"></span><span>清除已保存的 API Key</span></label>' : '') + '</div>' +
+        '<div class="form-grid"><div class="field"><label for="ai-timeout">超时时间（秒，1～120）</label><input class="input mono" id="ai-timeout" inputmode="numeric" value="' + esc(aiCfg.timeout_sec) + '"></div>' +
+        '<div class="field"><label for="ai-max-tokens">最大输出 tokens（32～4096）</label><input class="input mono" id="ai-max-tokens" inputmode="numeric" value="' + esc(aiCfg.max_tokens) + '"></div>' +
+        '<div class="field"><label for="ai-daily-limit">每日调用上限（0 表示不限制）</label><input class="input mono" id="ai-daily-limit" inputmode="numeric" value="' + esc(aiCfg.daily_limit) + '"></div></div>' +
+        '<p class="hint">DeepSeek 示例：Base URL 填 <span class="mono">https://api.deepseek.com/v1</span>，模型填 <span class="mono">deepseek-chat</span>；其他 OpenAI 兼容服务填写对应地址与模型即可。测试连接只发送固定的短提示词（计入今日用量，需先保存配置并勾选知情同意）。</p>' +
+        '<div class="form-actions"><button class="btn btn-primary" type="button" id="ai-save">保存 AI 配置</button><button class="btn btn-soft" type="button" id="ai-test">' + icon('plug', 15) + '测试连接</button></div>' +
+        '<div id="ai-test-result" class="mt-12"></div>' +
+        '<hr class="divider">' +
+        '<div class="detail-grid"><div class="detail-label">今日调用</div><div class="detail-value">' + (aiToday.calls || 0) + ' 次（失败 ' + (aiToday.failures || 0) + ' 次）· 输入 ' + (aiToday.prompt_tokens || 0) + ' tokens · 输出 ' + (aiToday.completion_tokens || 0) + ' tokens' +
+        (aiUsageData ? ' · 每日上限 ' + (aiUsageData.daily_limit || 0) : '') + '</div></div>' +
+        (aiUsageRows
+          ? '<div class="table-wrap mt-8"><table><thead><tr><th>日期</th><th>调用</th><th>失败</th><th>输入 tokens</th><th>输出 tokens</th></tr></thead><tbody>' + aiUsageRows + '</tbody></table></div>'
+          : '<p class="hint">最近 7 天暂无调用记录。</p>') +
+        '</div>';
+    }
 
     var sessionsHTML = sessions.length === 0 ? '<div class="empty-state" style="padding:20px"><p>当前没有有效的登录会话。</p></div>' :
       '<div class="table-wrap"><table><thead><tr><th>账号</th><th>IP</th><th>设备 / 浏览器</th><th>登录时间</th><th>过期时间</th><th></th></tr></thead><tbody>' +
@@ -3369,8 +3563,9 @@
       }).join('') + '</tbody></table></div>';
 
     view.innerHTML =
-      '<div class="page-head"><div><h1>系统设置</h1><p>登录人机验证、服务器 IP、登录密码都在这里管理。</p></div></div>' +
+      '<div class="page-head"><div><h1>系统设置</h1><p>登录人机验证、服务器 IP、登录密码与 AI 辅助都在这里管理。</p></div></div>' +
       (cfg.dev_mode ? '<div class="callout warn mb-16">' + icon('warning', 17) + '<div><strong>DEV_MODE 已开启。</strong> 这是给本地开发测试用的，会跳过真实人机验证并开放回调模拟器。生产环境请务必在 .env 中移除或设为 0，然后重启容器。</div></div>' : '') +
+      aiHTML +
       '<div class="card"><div class="card-head"><div><h3 class="card-title">登录人机验证（阿里云 ESA AI 验证码）</h3><p class="card-sub">登录页会加载「一点即过」验证码；身份标和场景 ID 可在 ESA 控制台「AI 验证码」配置页找到。保存后下次打开登录页生效。</p></div></div>' +
       '<div class="field"><label>是否启用 ESA AI 验证</label><label class="switch"><input type="checkbox" id="set-captcha-enabled"' + (cfg.captcha_enabled !== false ? ' checked' : '') + '><span class="switch-track"></span><span>启用登录人机验证（推荐生产环境开启）</span></label></div>' +
       '<div class="callout warn mb-12" id="set-captcha-off-hint"' + (cfg.captcha_enabled === false ? '' : ' hidden') + '>' + icon('warning', 17) + '<div><strong>人机验证已关闭。</strong> 登录页当前不要求阿里云 ESA 验证，自动化测试工具可以直接用账号密码登录；此开关只有已登录管理员能在后台修改，关闭期间仍保留密码校验与登录失败限流。仅建议测试期间关闭，正式上线前请重新开启。</div></div>' +
@@ -3405,7 +3600,7 @@
       '<div class="card"><div class="card-head"><div><h3 class="card-title">消息保留与清理</h3><p class="card-sub">手动清理指定天数前的消息记录及关联媒体、定时任务执行记录；删除后不可恢复。自动保留期由环境变量 MESSAGE_RETENTION_DAYS / AUDIT_RETENTION_DAYS 控制（当前：消息 ' + ((cfg.message_retention_days || 0) > 0 ? cfg.message_retention_days + ' 天' : '永久保留') + '，审计 ' + ((cfg.audit_retention_days || 0) > 0 ? cfg.audit_retention_days + ' 天' : '永久保留') + '）。</p></div></div>' +
       '<div class="field" style="max-width:440px"><label for="set-msg-days">清理多少天前的消息</label><div class="copy-row"><input class="input" id="set-msg-days" type="number" min="1" max="3650" value="' + (cfg.message_retention_days || 90) + '"><button class="btn btn-danger" type="button" id="set-msg-cleanup">' + icon('trash', 15) + '立即清理消息</button></div></div></div>' +
 
-      '<div class="card"><div class="card-head"><div><h3 class="card-title">配置备份与迁移（加密导出 / 导入）</h3><p class="card-sub">导出文件包含机器人凭据、回调凭据、webhook 密钥、关键词规则、推送令牌哈希、定时发送计划、API Token 与系统设置；不包含登录账号、消息记录和媒体文件。文件由导出密码加密，请妥善保管密码。</p></div></div>' +
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">配置备份与迁移（加密导出 / 导入）</h3><p class="card-sub">导出文件包含机器人凭据、回调凭据、webhook 密钥、关键词规则、推送令牌哈希、定时发送计划、API Token、AI 非敏感设置与规则 AI 配置（均不包含 AI API Key）以及系统设置；不包含登录账号、消息记录和媒体文件。文件由导出密码加密，请妥善保管密码。</p></div></div>' +
       '<div class="form-grid"><div class="field"><label for="set-export-pass">设置导出密码</label><input class="input" id="set-export-pass" type="password" autocomplete="new-password" placeholder="至少 8 位，导入时需要输入相同密码"></div>' +
       '<div class="field"><label for="set-export-pass2">再次输入导出密码</label><input class="input" id="set-export-pass2" type="password" autocomplete="new-password" placeholder="请再次输入相同的导出密码"></div></div>' +
       '<div class="form-actions"><button class="btn btn-primary" type="button" id="set-export-btn">' + icon('lock', 15) + '导出加密配置</button></div>' +
@@ -3645,11 +3840,11 @@
         var botRows = (sum.bots || []).map(function (b) {
           return '<tr><td>' + esc(b.name || '（未命名）') + '</td><td class="mono">/' + esc(b.route_suffix) + '</td>' +
             '<td><span class="badge ' + (b.action === 'create' ? 'ok' : (b.action === 'restore' ? 'warn' : '')) + '">' + esc(actionLabel[b.action] || b.action) + '</span></td>' +
-            '<td class="td-muted">' + b.rule_count + ' 条规则 · ' + b.send_key_count + ' 个额外令牌 · ' + (b.schedule_count || 0) + ' 个定时计划</td><td class="td-muted">' + (b.has_webhook ? '有 webhook' : '无 webhook') + '</td></tr>';
+            '<td class="td-muted">' + b.rule_count + ' 条规则' + (b.ai_rule_count ? '（含 AI 配置 ' + b.ai_rule_count + ' 条）' : '') + ' · ' + b.send_key_count + ' 个额外令牌 · ' + (b.schedule_count || 0) + ' 个定时计划</td><td class="td-muted">' + (b.has_webhook ? '有 webhook' : '无 webhook') + '</td></tr>';
         }).join('');
         var notInExport = sum.existing_not_in_export || [];
         importPreviewBox.innerHTML =
-          '<div class="callout ok">' + icon('check', 17) + '<div>解密成功：共 ' + sum.bots_total + ' 个机器人 · ' + sum.rules_total + ' 条关键词规则 · ' + sum.send_keys_total + ' 个额外令牌 · ' + (sum.scheduled_total || 0) + ' 个定时计划 · ' + sum.tokens_total + ' 个读取 Token · ' + sum.settings_total + ' 项设置</div></div>' +
+          '<div class="callout ok">' + icon('check', 17) + '<div>解密成功：共 ' + sum.bots_total + ' 个机器人 · ' + sum.rules_total + ' 条关键词规则（AI 配置 ' + (sum.ai_rules_total || 0) + ' 条） · ' + sum.send_keys_total + ' 个额外令牌 · ' + (sum.scheduled_total || 0) + ' 个定时计划 · ' + sum.tokens_total + ' 个读取 Token · ' + sum.settings_total + ' 项设置' + (sum.has_ai_settings ? ' · 含 AI 设置（不含 API Key）' : '') + '</div></div>' +
           '<div class="table-wrap mt-8"><table><thead><tr><th>机器人</th><th>推送路径</th><th>动作</th><th>包含内容</th><th>转发</th></tr></thead><tbody>' + botRows + '</tbody></table></div>' +
           (notInExport.length ? '<div class="callout warn mt-8">' + icon('warning', 17) + '<div>覆盖模式下将停用以下不在导出文件里的现有机器人：' + esc(notInExport.join('、')) + '</div></div>' : '');
         importPayload = { text: text, password: pass };
@@ -3672,11 +3867,66 @@
         var res = await api('/api/admin/config/import', { method: 'POST', body: { export_data: importPayload.text, password: importPayload.password, mode: mode } });
         var r = res.result || {};
         importPreviewBox.innerHTML = '<div class="callout ok">' + icon('check', 17) + '<div><strong>配置导入完成。</strong> 机器人：新增 ' + (r.bots_created || 0) + ' · 更新 ' + (r.bots_updated || 0) + ' · 停用 ' + (r.bots_soft_deleted || 0) +
-          '；关键词规则 ' + (r.rules_imported || 0) + ' 条 · 额外推送令牌 ' + (r.send_keys_imported || 0) + ' 个 · 定时计划 ' + (r.schedules_imported || 0) + ' 个 · 读取 Token ' + (r.tokens_imported || 0) + ' 个 · 设置 ' + (r.settings_imported || 0) + ' 项。</div></div>';
+          '；关键词规则 ' + (r.rules_imported || 0) + ' 条（AI 配置 ' + (r.ai_rules_imported || 0) + ' 条） · 额外推送令牌 ' + (r.send_keys_imported || 0) + ' 个 · 定时计划 ' + (r.schedules_imported || 0) + ' 个 · 读取 Token ' + (r.tokens_imported || 0) + ' 个 · 设置 ' + (r.settings_imported || 0) + ' 项' +
+          (r.ai_settings_imported ? ' · AI 非敏感设置已更新（保留本机 API Key）' : '') + '。</div></div>';
         importPayload = null;
         toast('配置导入完成', 'ok');
       } catch (e) { toast(e.message, 'err'); importApplyBtn.disabled = false; }
     });
+
+    // AI 辅助：保存配置与测试连接。
+    var aiSaveBtn = document.getElementById('ai-save');
+    if (aiSaveBtn && aiCfg) {
+      aiSaveBtn.addEventListener('click', async function () {
+        var btn = this;
+        var enabledEl = document.getElementById('ai-enabled');
+        var consentEl = document.getElementById('ai-consent');
+        var enabled = enabledEl.checked;
+        var consent = consentEl.checked;
+        var baseUrl = document.getElementById('ai-base-url').value.trim();
+        var model = document.getElementById('ai-model').value.trim();
+        var timeoutVal = Number(document.getElementById('ai-timeout').value.trim());
+        var maxTokensVal = Number(document.getElementById('ai-max-tokens').value.trim());
+        var dailyLimitVal = Number(document.getElementById('ai-daily-limit').value.trim());
+        if (!Number.isInteger(timeoutVal) || timeoutVal < 1 || timeoutVal > 120) { toast('AI 超时时间应为 1～120 的整数秒', 'err'); return; }
+        if (!Number.isInteger(maxTokensVal) || maxTokensVal < 32 || maxTokensVal > 4096) { toast('AI 最大输出 tokens 应为 32～4096 的整数', 'err'); return; }
+        if (!Number.isInteger(dailyLimitVal) || dailyLimitVal < 0 || dailyLimitVal > 100000) { toast('AI 每日调用上限应为 0～100000 的整数（0 表示不限制）', 'err'); return; }
+        if (enabled && !consent) { toast('启用 AI 功能前请先勾选知情同意', 'err'); return; }
+        var keyValue = document.getElementById('ai-api-key').value.trim();
+        var clearEl = document.getElementById('ai-clear-key');
+        var wantsClear = !!(clearEl && clearEl.checked);
+        if (enabled && !keyValue && (!aiCfg.api_key_configured || wantsClear)) { toast('启用 AI 功能前请填写并保存 API Key', 'err'); return; }
+        var payload = {
+          enabled: enabled, consent: consent, base_url: baseUrl, model: model,
+          timeout_sec: timeoutVal, max_tokens: maxTokensVal, daily_limit: dailyLimitVal
+        };
+        if (keyValue) payload.api_key = keyValue;
+        if (wantsClear) payload.clear_api_key = true;
+        btn.disabled = true;
+        try {
+          await api('/api/admin/ai/settings', { method: 'PUT', body: payload });
+          toast('AI 配置已保存', 'ok');
+          renderSettingsPage();
+        } catch (e) { toast(e.message, 'err'); btn.disabled = false; }
+      });
+    }
+    var aiTestBtn = document.getElementById('ai-test');
+    if (aiTestBtn) {
+      aiTestBtn.addEventListener('click', async function () {
+        var btn = this;
+        var resultEl = document.getElementById('ai-test-result');
+        btn.disabled = true;
+        resultEl.innerHTML = loadingHTML('正在测试连接…');
+        try {
+          var res = await api('/api/admin/ai/test', { method: 'POST', body: {} });
+          var usage = res.usage || {};
+          resultEl.innerHTML = '<div class="callout ok">' + icon('check', 17) + '<div><strong>连接成功：模型 ' + esc(res.model || '—') + '</strong>，耗时 ' + esc(res.latency_ms || 0) + ' ms，tokens ' + (usage.prompt_tokens || 0) + '/' + (usage.completion_tokens || 0) + '（已计入今日用量）。</div></div>';
+          toast('AI 连接测试成功', 'ok');
+        } catch (e) {
+          resultEl.innerHTML = '<div class="callout err">' + icon('warning', 17) + '<div>' + esc(e.message) + '</div></div>';
+        } finally { btn.disabled = false; }
+      });
+    }
 
     // 会话管理：刷新与踢下线。
     document.getElementById('set-refresh-sessions').addEventListener('click', function () { renderSettingsPage(); });

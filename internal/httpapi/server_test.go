@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"wecom-notice/internal/ai"
 	"wecom-notice/internal/config"
 	"wecom-notice/internal/media"
 	"wecom-notice/internal/pipeline"
@@ -170,9 +171,10 @@ func newTestEnv(t *testing.T, devMode bool) *testEnv {
 	wc := wecom.NewClient(fakeSrv.URL)
 	hook := webhook.NewService(st, []time.Duration{10 * time.Millisecond, 10 * time.Millisecond}, 4)
 	ms := media.New(dir, 2<<20)
-	pl := pipeline.New(st, box, wc, hook, ms, "https://wecom.test", 4, 100)
+	aiClient := ai.New(st, box)
+	pl := pipeline.New(st, box, wc, hook, ms, aiClient, "https://wecom.test", 4, 100)
 	pl.Start()
-	srv, err := New(cfg, st, box, wc, hook, pl, ms)
+	srv, err := New(cfg, st, box, wc, hook, pl, ms, aiClient)
 	if err != nil {
 		t.Fatalf("创建 HTTP 服务失败: %v", err)
 	}

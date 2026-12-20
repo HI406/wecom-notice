@@ -186,6 +186,44 @@ type KeywordRule struct {
 	LastError        string   `json:"last_error,omitempty"`
 	CreatedAt        string   `json:"created_at"`
 	UpdatedAt        string   `json:"updated_at"`
+
+	// AI 为规则级 AI 生成回复配置（不落 keyword_rules 表，仅接口与导出时附加）。
+	AI *AIRuleConfig `json:"ai,omitempty"`
+}
+
+// AISettings 表示全局 AI 配置（单行表 ai_settings，API Key 加密保存且不序列化到前端）。
+type AISettings struct {
+	Enabled bool `json:"enabled"`
+	// Consent 表示管理员已明确知情同意：启用后消息内容与提示词会发送给所选 AI 服务商。
+	Consent          bool   `json:"consent"`
+	BaseURL          string `json:"base_url"`
+	Model            string `json:"model"`
+	APIKeyEnc        string `json:"-"`
+	APIKeyConfigured bool   `json:"api_key_configured"`
+	TimeoutSec       int    `json:"timeout_sec"`
+	MaxTokens        int    `json:"max_tokens"`
+	DailyLimit       int    `json:"daily_limit"`
+	UpdatedAt        string `json:"updated_at,omitempty"`
+}
+
+// AIRuleConfig 表示某条关键词规则的 AI 生成回复配置。
+type AIRuleConfig struct {
+	RuleID          int64  `json:"rule_id,omitempty"`
+	Enabled         bool   `json:"enabled"`
+	SystemPrompt    string `json:"system_prompt"`
+	KnowledgeText   string `json:"knowledge_text"`
+	ContextMessages int    `json:"context_messages"`
+	FallbackReply   string `json:"fallback_reply"`
+	UpdatedAt       string `json:"updated_at,omitempty"`
+}
+
+// AIUsage 表示某天的 AI 调用统计（按 Asia/Shanghai 自然日聚合）。
+type AIUsage struct {
+	Day              string `json:"day"`
+	Calls            int64  `json:"calls"`
+	Failures         int64  `json:"failures"`
+	PromptTokens     int64  `json:"prompt_tokens"`
+	CompletionTokens int64  `json:"completion_tokens"`
 }
 
 // AutoReplySettings 表示机器人级自动回复设置（总开关、静默时段与单人限频）。

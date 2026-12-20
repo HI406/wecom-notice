@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/crypto/scrypt"
 
+	"wecom-notice/internal/ai"
 	"wecom-notice/internal/store"
 )
 
@@ -36,6 +37,28 @@ type exportPayload struct {
 	Bots       []exportBot       `json:"bots"`
 	APITokens  []exportToken     `json:"api_tokens"`
 	Settings   map[string]string `json:"settings"`
+	// AISettings 为 AI 非敏感配置（不含 API Key；导入后需重新填写 Key）。
+	AISettings *exportAISettings `json:"ai_settings,omitempty"`
+}
+
+// exportAISettings 是导出文件中的 AI 非敏感配置（不含 API Key）。
+type exportAISettings struct {
+	Enabled    bool   `json:"enabled"`
+	Consent    bool   `json:"consent"`
+	BaseURL    string `json:"base_url"`
+	Model      string `json:"model"`
+	TimeoutSec int    `json:"timeout_sec"`
+	MaxTokens  int    `json:"max_tokens"`
+	DailyLimit int    `json:"daily_limit"`
+}
+
+// exportAIKeywordConfig 是导出文件中的规则级 AI 配置（提示词、参考知识、上下文与备用回复）。
+type exportAIKeywordConfig struct {
+	Enabled         bool   `json:"enabled"`
+	SystemPrompt    string `json:"system_prompt"`
+	KnowledgeText   string `json:"knowledge_text"`
+	ContextMessages int    `json:"context_messages"`
+	FallbackReply   string `json:"fallback_reply"`
 }
 
 // exportBot 是导出文件中的机器人配置（凭据为明文，整体由导出密码加密保护）。
@@ -98,23 +121,24 @@ type exportWebhook struct {
 
 // exportKeywordRule 是导出文件中的自动回复规则（不含自增 ID 与机器人 ID）。
 type exportKeywordRule struct {
-	Name             string   `json:"name"`
-	Enabled          bool     `json:"enabled"`
-	Priority         int      `json:"priority"`
-	MatchType        string   `json:"match_type"`
-	TriggerType      string   `json:"trigger_type,omitempty"`
-	CaseInsensitive  bool     `json:"case_insensitive"`
-	Keywords         []string `json:"keywords"`
-	ForwardWebhook   *bool    `json:"forward_webhook,omitempty"`
-	ReplyType        string   `json:"reply_type"`
-	ReplyContent     string   `json:"reply_content"`
-	ReplyTitle       string   `json:"reply_title,omitempty"`
-	ReplyDescription string   `json:"reply_description,omitempty"`
-	ReplyURL         string   `json:"reply_url,omitempty"`
-	ReplyBtnTxt      string   `json:"reply_btntxt,omitempty"`
-	CooldownSec      int      `json:"cooldown_sec"`
-	CreatedAt        string   `json:"created_at,omitempty"`
-	UpdatedAt        string   `json:"updated_at,omitempty"`
+	Name             string                 `json:"name"`
+	Enabled          bool                   `json:"enabled"`
+	Priority         int                    `json:"priority"`
+	MatchType        string                 `json:"match_type"`
+	TriggerType      string                 `json:"trigger_type,omitempty"`
+	CaseInsensitive  bool                   `json:"case_insensitive"`
+	Keywords         []string               `json:"keywords"`
+	ForwardWebhook   *bool                  `json:"forward_webhook,omitempty"`
+	ReplyType        string                 `json:"reply_type"`
+	ReplyContent     string                 `json:"reply_content"`
+	ReplyTitle       string                 `json:"reply_title,omitempty"`
+	ReplyDescription string                 `json:"reply_description,omitempty"`
+	ReplyURL         string                 `json:"reply_url,omitempty"`
+	ReplyBtnTxt      string                 `json:"reply_btntxt,omitempty"`
+	CooldownSec      int                    `json:"cooldown_sec"`
+	CreatedAt        string                 `json:"created_at,omitempty"`
+	UpdatedAt        string                 `json:"updated_at,omitempty"`
+	AI               *exportAIKeywordConfig `json:"ai,omitempty"`
 }
 
 // exportSendKey 是导出文件中的额外推送令牌（只含哈希，不含明文）。
@@ -140,10 +164,11 @@ type exportToken struct {
 }
 
 // exportFormatName 与 exportFormatVersion 标识导出文件格式
-// （v2 在 v1 基础上增加自动回复新字段与设置；v3 增加定时计划与 Token 过期时间，仍兼容解密 v1/v2）。
+// （v2 在 v1 基础上增加自动回复新字段与设置；v3 增加定时计划与 Token 过期时间；
+// v4 增加 AI 非敏感设置与规则级 AI 配置（不含 API Key），仍兼容解密 v1/v2/v3）。
 const (
 	exportFormatName    = "wecom-notice-export"
-	exportFormatVersion = 3
+	exportFormatVersion = 4
 )
 
 // exportAAD 返回指定导出文件版本对应的附加认证数据（AES-GCM AAD）。
@@ -397,6 +422,46 @@ func validateExportPayload(payload *exportPayload) error {
 			}
 		}
 	}
+	if payload.AISettings != nil {
+		normalized, err := ai.NormalizeBaseURL(payload.AISettings.BaseURL)
+		if err != nil {
+			return fmt.Errorf("导出文件中的 AI Base URL 不合法: %s", err.Error())
+		}
+		payload.AISettings.BaseURL = normalized
+		payload.AISettings.Model = strings.TrimSpace(payload.AISettings.Model)
+		if payload.AISettings.Model == "" {
+			payload.AISettings.Model = store.DefaultAIModel
+		}
+		if payload.AISettings.TimeoutSec < 1 || payload.AISettings.TimeoutSec > 120 {
+			return errors.New("导出文件中的 AI 超时时间需要在 1 到 120 秒之间")
+		}
+		if payload.AISettings.MaxTokens < 32 || payload.AISettings.MaxTokens > 4096 {
+			return errors.New("导出文件中的 AI 最大输出 tokens 需要在 32 到 4096 之间")
+		}
+		if payload.AISettings.DailyLimit < 0 || payload.AISettings.DailyLimit > 100000 {
+			return errors.New("导出文件中的 AI 每日调用上限需要在 0 到 100000 之间")
+		}
+	}
+	for i := range payload.Bots {
+		for j := range payload.Bots[i].KeywordRules {
+			r := &payload.Bots[i].KeywordRules[j]
+			if r.AI == nil {
+				continue
+			}
+			if r.AI.ContextMessages < 0 || r.AI.ContextMessages > aiMaxContextMessages {
+				return fmt.Errorf("机器人 %s 的第 %d 条自动回复规则 AI 上下文条数不合法", payload.Bots[i].RouteSuffix, j+1)
+			}
+			if len([]rune(r.AI.SystemPrompt)) > aiMaxSystemPromptRunes || len([]rune(r.AI.KnowledgeText)) > aiMaxKnowledgeRunes {
+				return fmt.Errorf("机器人 %s 的第 %d 条自动回复规则 AI 提示词或参考知识过长", payload.Bots[i].RouteSuffix, j+1)
+			}
+			if len([]byte(r.AI.FallbackReply)) > aiMaxFallbackBytes {
+				return fmt.Errorf("机器人 %s 的第 %d 条自动回复规则 AI 备用回复超过长度限制", payload.Bots[i].RouteSuffix, j+1)
+			}
+			if r.AI.Enabled && strings.EqualFold(strings.TrimSpace(r.ReplyType), "textcard") {
+				return fmt.Errorf("机器人 %s 的第 %d 条自动回复规则为链接卡片，不支持启用 AI 回复", payload.Bots[i].RouteSuffix, j+1)
+			}
+		}
+	}
 	return nil
 }
 
@@ -430,6 +495,15 @@ func (s *Server) handleConfigExport(w http.ResponseWriter, r *http.Request) {
 		Bots:       make([]exportBot, 0, len(raw.Bots)),
 		APITokens:  make([]exportToken, 0, len(raw.APITokens)),
 		Settings:   raw.Settings,
+	}
+	if raw.AISettings != nil {
+		// 仅导出 AI 非敏感设置，绝不导出 API Key（无论明文还是密文）。
+		payload.AISettings = &exportAISettings{
+			Enabled: raw.AISettings.Enabled, Consent: raw.AISettings.Consent,
+			BaseURL: raw.AISettings.BaseURL, Model: raw.AISettings.Model,
+			TimeoutSec: raw.AISettings.TimeoutSec, MaxTokens: raw.AISettings.MaxTokens,
+			DailyLimit: raw.AISettings.DailyLimit,
+		}
 	}
 	for i := range raw.Bots {
 		rb := &raw.Bots[i]
@@ -472,13 +546,20 @@ func (s *Server) handleConfigExport(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, rule := range rb.KeywordRules {
 			forward := rule.ForwardWebhook
-			item.KeywordRules = append(item.KeywordRules, exportKeywordRule{
+			itemRule := exportKeywordRule{
 				Name: rule.Name, Enabled: rule.Enabled, Priority: rule.Priority, MatchType: rule.MatchType,
 				TriggerType: rule.TriggerType, CaseInsensitive: rule.CaseInsensitive, Keywords: rule.Keywords,
 				ForwardWebhook: &forward, ReplyType: rule.ReplyType, ReplyContent: rule.ReplyContent,
 				ReplyTitle: rule.ReplyTitle, ReplyDescription: rule.ReplyDescription, ReplyURL: rule.ReplyURL,
 				ReplyBtnTxt: rule.ReplyBtnTxt, CooldownSec: rule.CooldownSec, CreatedAt: rule.CreatedAt, UpdatedAt: rule.UpdatedAt,
-			})
+			}
+			if rule.AI != nil {
+				itemRule.AI = &exportAIKeywordConfig{
+					Enabled: rule.AI.Enabled, SystemPrompt: rule.AI.SystemPrompt, KnowledgeText: rule.AI.KnowledgeText,
+					ContextMessages: rule.AI.ContextMessages, FallbackReply: rule.AI.FallbackReply,
+				}
+			}
+			item.KeywordRules = append(item.KeywordRules, itemRule)
 		}
 		for _, key := range rb.SendKeys {
 			item.SendKeys = append(item.SendKeys, exportSendKey{
@@ -548,6 +629,15 @@ func (s *Server) exportPayloadToRaw(payload *exportPayload) (*store.RawConfigSna
 		APITokens:  make([]store.RawExportToken, 0, len(payload.APITokens)),
 		Settings:   payload.Settings,
 	}
+	if payload.AISettings != nil {
+		// 导入不包含 API Key；存储层会保留本机已有的 api_key_enc。
+		raw.AISettings = &store.AISettings{
+			Enabled: payload.AISettings.Enabled, Consent: payload.AISettings.Consent,
+			BaseURL: payload.AISettings.BaseURL, Model: payload.AISettings.Model,
+			TimeoutSec: payload.AISettings.TimeoutSec, MaxTokens: payload.AISettings.MaxTokens,
+			DailyLimit: payload.AISettings.DailyLimit,
+		}
+	}
 	if raw.ExportedAt == "" {
 		raw.ExportedAt = time.Now().UTC().Format(time.RFC3339)
 	}
@@ -609,13 +699,21 @@ func (s *Server) exportPayloadToRaw(payload *exportPayload) (*store.RawConfigSna
 			if replyType == "" {
 				replyType = "text"
 			}
-			item.KeywordRules = append(item.KeywordRules, store.KeywordRule{
+			ruleItem := store.KeywordRule{
 				Name: r.Name, Enabled: r.Enabled, Priority: r.Priority, MatchType: matchType,
 				TriggerType: triggerType, CaseInsensitive: r.CaseInsensitive, Keywords: r.Keywords,
 				ForwardWebhook: forward, ReplyType: replyType, ReplyContent: r.ReplyContent,
 				ReplyTitle: r.ReplyTitle, ReplyDescription: r.ReplyDescription, ReplyURL: r.ReplyURL,
 				ReplyBtnTxt: r.ReplyBtnTxt, CooldownSec: r.CooldownSec, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
-			})
+			}
+			if r.AI != nil {
+				ruleItem.AI = &store.AIRuleConfig{
+					Enabled: r.AI.Enabled, SystemPrompt: strings.TrimSpace(r.AI.SystemPrompt),
+					KnowledgeText: strings.TrimSpace(r.AI.KnowledgeText), ContextMessages: r.AI.ContextMessages,
+					FallbackReply: strings.TrimSpace(r.AI.FallbackReply),
+				}
+			}
+			item.KeywordRules = append(item.KeywordRules, ruleItem)
 		}
 		for _, k := range b.SendKeys {
 			item.SendKeys = append(item.SendKeys, store.BotSendKey{
@@ -683,10 +781,11 @@ func (s *Server) handleConfigImportPreview(w http.ResponseWriter, r *http.Reques
 		RuleCount     int    `json:"rule_count"`
 		SendKeyCount  int    `json:"send_key_count"`
 		ScheduleCount int    `json:"schedule_count"`
+		AIRuleCount   int    `json:"ai_rule_count"`
 		HasWebhook    bool   `json:"has_webhook"`
 	}
 	botsPreview := make([]botPreview, 0, len(payload.Bots))
-	rulesTotal, keysTotal, autoReplySettingsTotal, schedulesTotal := 0, 0, 0, 0
+	rulesTotal, keysTotal, autoReplySettingsTotal, schedulesTotal, aiRulesTotal := 0, 0, 0, 0, 0
 	importedRoutes := make(map[string]bool)
 	for i := range payload.Bots {
 		b := &payload.Bots[i]
@@ -700,15 +799,22 @@ func (s *Server) handleConfigImportPreview(w http.ResponseWriter, r *http.Reques
 				action = "update"
 			}
 		}
+		aiRuleCount := 0
+		for j := range b.KeywordRules {
+			if b.KeywordRules[j].AI != nil {
+				aiRuleCount++
+			}
+		}
 		rulesTotal += len(b.KeywordRules)
 		keysTotal += len(b.SendKeys)
 		schedulesTotal += len(b.ScheduledMessages)
+		aiRulesTotal += aiRuleCount
 		if b.AutoReplySettings != nil {
 			autoReplySettingsTotal++
 		}
 		botsPreview = append(botsPreview, botPreview{
 			RouteSuffix: route, Name: b.Name, Action: action, RuleCount: len(b.KeywordRules),
-			SendKeyCount: len(b.SendKeys), ScheduleCount: len(b.ScheduledMessages), HasWebhook: b.Webhook != nil,
+			SendKeyCount: len(b.SendKeys), ScheduleCount: len(b.ScheduledMessages), AIRuleCount: aiRuleCount, HasWebhook: b.Webhook != nil,
 		})
 	}
 	notInExport := []string{}
@@ -732,6 +838,8 @@ func (s *Server) handleConfigImportPreview(w http.ResponseWriter, r *http.Reques
 			"tokens_total":              len(payload.APITokens),
 			"auto_reply_settings_total": autoReplySettingsTotal,
 			"settings_total":            len(payload.Settings),
+			"ai_rules_total":            aiRulesTotal,
+			"has_ai_settings":           payload.AISettings != nil,
 			"existing_not_in_export":    notInExport,
 		},
 	})

@@ -452,7 +452,7 @@ func TestV34ExportV3SchedulesAndTokenExpiry(t *testing.T) {
 		t.Fatalf("导出失败: %d %s", resp.StatusCode, string(data))
 	}
 	exportData := string(data)
-	if !strings.Contains(exportData, `"version":3`) {
+	if !strings.Contains(exportData, `"version":4`) {
 		t.Fatalf("导出信封版本应为 3: %s", exportData)
 	}
 	// 删除定时计划，确认导入能恢复。

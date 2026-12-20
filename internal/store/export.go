@@ -72,11 +72,13 @@ type RawExportToken struct {
 }
 
 // RawConfigSnapshot 是数据库层的配置快照（不含用户、消息、媒体等数据）。
+// AISettings 仅在导出时包含非敏感配置与既有密文；导入时上层不会提供 API Key 明文（保留本机已有 Key）。
 type RawConfigSnapshot struct {
 	ExportedAt string
 	Bots       []RawExportBot
 	APITokens  []RawExportToken
 	Settings   map[string]string
+	AISettings *AISettings
 }
 
 // ImportApplyResult 是导入应用的统计结果。
@@ -90,6 +92,8 @@ type ImportApplyResult struct {
 	SendKeysImported  int    `json:"send_keys_imported"`
 	SettingsImported  int    `json:"settings_imported"`
 	SchedulesImported int    `json:"schedules_imported"`
+	AIRulesImported   int    `json:"ai_rules_imported"`
+	AISettingsUpdated bool   `json:"ai_settings_imported"`
 }
 
 // normalizePlanWeekdays 将星期值规范到 0–6（7 视为 0=周日），用于导入定时计划时构造校验计划。
@@ -163,6 +167,16 @@ func (s *Store) ExportRawConfig() (*RawConfigSnapshot, error) {
 		if rerr != nil {
 			return nil, fmt.Errorf("导出关键词规则失败: %w", rerr)
 		}
+		aiConfigs, aerr := s.ListAIRuleConfigsByBot(b.ID)
+		if aerr != nil {
+			return nil, fmt.Errorf("导出规则 AI 配置失败: %w", aerr)
+		}
+		for j := range rules {
+			if cfg, ok := aiConfigs[rules[j].ID]; ok {
+				cfgCopy := *cfg
+				rules[j].AI = &cfgCopy
+			}
+		}
 		item.KeywordRules = rules
 		keys, kerr := s.ListBotSendKeys(b.ID)
 		if kerr != nil {
@@ -206,7 +220,15 @@ func (s *Store) ExportRawConfig() (*RawConfigSnapshot, error) {
 		}
 		snap.Settings[k] = v
 	}
-	return snap, setRows.Err()
+	if err := setRows.Err(); err != nil {
+		return nil, err
+	}
+	if aiCfg, aerr := s.GetAISettings(); aerr == nil {
+		snap.AISettings = aiCfg
+	} else {
+		return nil, fmt.Errorf("导出 AI 设置失败: %w", aerr)
+	}
+	return snap, nil
 }
 
 // ApplyRawConfig 在单个事务中应用导入快照。
@@ -268,6 +290,9 @@ func (s *Store) ApplyRawConfig(raw *RawConfigSnapshot, mode string) (*ImportAppl
 		}
 		if _, err := tx.Exec(`UPDATE outbound_webhooks SET enabled=0, updated_at=? WHERE bot_id NOT IN (SELECT id FROM bots WHERE deleted_at='')`, now); err != nil {
 			return nil, fmt.Errorf("停用未导入转发配置失败: %w", err)
+		}
+		if _, err := tx.Exec(`DELETE FROM ai_rule_configs`); err != nil {
+			return nil, fmt.Errorf("清空规则 AI 配置失败: %w", err)
 		}
 		if _, err := tx.Exec(`DELETE FROM keyword_rules`); err != nil {
 			return nil, fmt.Errorf("清空关键词规则失败: %w", err)
@@ -352,6 +377,9 @@ func (s *Store) ApplyRawConfig(raw *RawConfigSnapshot, mode string) (*ImportAppl
 			}
 		}
 		// 每个导入机器人的关键词规则以导入内容为准（合并模式也替换该机器人的规则）。
+		if _, derr := tx.Exec(`DELETE FROM ai_rule_configs WHERE rule_id IN (SELECT id FROM keyword_rules WHERE bot_id=?)`, botID); derr != nil {
+			return nil, fmt.Errorf("清理旧规则 AI 配置失败: %w", derr)
+		}
 		if _, derr := tx.Exec(`DELETE FROM keyword_rules WHERE bot_id=?`, botID); derr != nil {
 			return nil, fmt.Errorf("清理旧关键词规则失败: %w", derr)
 		}
@@ -393,16 +421,40 @@ func (s *Store) ApplyRawConfig(raw *RawConfigSnapshot, mode string) (*ImportAppl
 			if updated == "" {
 				updated = now
 			}
-			if _, ierr := tx.Exec(`INSERT INTO keyword_rules(bot_id, name, enabled, priority, match_type, trigger_type,
+			ruleRes, ierr := tx.Exec(`INSERT INTO keyword_rules(bot_id, name, enabled, priority, match_type, trigger_type,
 				case_insensitive, keywords_json, forward_webhook, reply_type, reply_content, reply_title, reply_description,
 				reply_url, reply_btntxt, cooldown_sec, created_at, updated_at)
 				VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 				botID, r.Name, rEnabled, r.Priority, matchType, triggerType, rCI, rawKeywords, rForward,
 				replyType, r.ReplyContent, r.ReplyTitle, r.ReplyDescription, r.ReplyURL, r.ReplyBtnTxt,
-				r.CooldownSec, created, updated); ierr != nil {
+				r.CooldownSec, created, updated)
+			if ierr != nil {
 				return nil, fmt.Errorf("导入关键词规则失败: %w", ierr)
 			}
 			result.RulesImported++
+			if r.AI != nil {
+				ruleID, idErr := ruleRes.LastInsertId()
+				if idErr != nil {
+					return nil, fmt.Errorf("读取导入规则编号失败: %w", idErr)
+				}
+				aiEnabled := 0
+				if r.AI.Enabled {
+					aiEnabled = 1
+				}
+				ctxMessages := r.AI.ContextMessages
+				if ctxMessages < 0 || ctxMessages > 20 {
+					ctxMessages = DefaultAIContext
+				}
+				if _, aerr := tx.Exec(`INSERT INTO ai_rule_configs(rule_id, enabled, system_prompt, knowledge_text, context_messages, fallback_reply, updated_at)
+					VALUES(?,?,?,?,?,?,?)
+					ON CONFLICT(rule_id) DO UPDATE SET enabled=excluded.enabled, system_prompt=excluded.system_prompt,
+						knowledge_text=excluded.knowledge_text, context_messages=excluded.context_messages,
+						fallback_reply=excluded.fallback_reply, updated_at=excluded.updated_at`,
+					ruleID, aiEnabled, r.AI.SystemPrompt, r.AI.KnowledgeText, ctxMessages, r.AI.FallbackReply, now); aerr != nil {
+					return nil, fmt.Errorf("导入规则 AI 配置失败: %w", aerr)
+				}
+				result.AIRulesImported++
+			}
 		}
 		if item.AutoReplySettings != nil {
 			sEnabled := 0
@@ -548,6 +600,27 @@ func (s *Store) ApplyRawConfig(raw *RawConfigSnapshot, mode string) (*ImportAppl
 			return nil, fmt.Errorf("导入设置 %s 失败: %w", key, serr)
 		}
 		result.SettingsImported++
+	}
+	// AI 非敏感配置：导入 enabled/consent/base_url/model/timeout/max_tokens/daily_limit，
+	// 但绝不覆盖本机已保存的 api_key_enc（导出文件不包含 API Key，导入后需重新填写）。
+	if raw.AISettings != nil {
+		aiCfg := raw.AISettings
+		aiEnabled, aiConsent := 0, 0
+		if aiCfg.Enabled {
+			aiEnabled = 1
+		}
+		if aiCfg.Consent {
+			aiConsent = 1
+		}
+		if _, aerr := tx.Exec(`INSERT INTO ai_settings(id, enabled, consent, base_url, model, api_key_enc, timeout_sec, max_tokens, daily_limit, updated_at)
+			VALUES(1,?,?,?,?,'',?,?,?,?)
+			ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled, consent=excluded.consent, base_url=excluded.base_url,
+				model=excluded.model, timeout_sec=excluded.timeout_sec, max_tokens=excluded.max_tokens,
+				daily_limit=excluded.daily_limit, updated_at=excluded.updated_at`,
+			aiEnabled, aiConsent, aiCfg.BaseURL, aiCfg.Model, aiCfg.TimeoutSec, aiCfg.MaxTokens, aiCfg.DailyLimit, now); aerr != nil {
+			return nil, fmt.Errorf("导入 AI 设置失败: %w", aerr)
+		}
+		result.AISettingsUpdated = true
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("提交导入事务失败: %w", err)

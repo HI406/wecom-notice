@@ -137,6 +137,50 @@ var migrations = []migration{
 	{version: 6, name: "scheduled_messages", apply: migrateV6},
 	{version: 7, name: "media_types_and_expiry", apply: migrateV7},
 	{version: 8, name: "security_permissions_ops", apply: migrateV8},
+	{version: 9, name: "ai_assistant", apply: migrateV9},
+}
+
+// migrateV9 执行 v3.5 增量迁移：新增 AI 全局设置表、规则级 AI 配置表与每日用量表。
+//
+// 参数：tx 为迁移事务。
+// 返回值：执行失败返回 error（由调用方回滚整个事务）。
+func migrateV9(tx *sql.Tx) error {
+	statements := []string{
+		`CREATE TABLE ai_settings (
+			id           INTEGER PRIMARY KEY CHECK(id = 1),
+			enabled      INTEGER NOT NULL DEFAULT 0,
+			consent      INTEGER NOT NULL DEFAULT 0,
+			base_url     TEXT NOT NULL DEFAULT 'https://api.deepseek.com/v1',
+			model        TEXT NOT NULL DEFAULT 'deepseek-chat',
+			api_key_enc  TEXT NOT NULL DEFAULT '',
+			timeout_sec  INTEGER NOT NULL DEFAULT 20,
+			max_tokens   INTEGER NOT NULL DEFAULT 512,
+			daily_limit  INTEGER NOT NULL DEFAULT 200,
+			updated_at   TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE TABLE ai_rule_configs (
+			rule_id          INTEGER PRIMARY KEY REFERENCES keyword_rules(id) ON DELETE CASCADE,
+			enabled          INTEGER NOT NULL DEFAULT 0,
+			system_prompt    TEXT NOT NULL DEFAULT '',
+			knowledge_text   TEXT NOT NULL DEFAULT '',
+			context_messages INTEGER NOT NULL DEFAULT 6,
+			fallback_reply   TEXT NOT NULL DEFAULT '',
+			updated_at       TEXT NOT NULL
+		)`,
+		`CREATE TABLE ai_usage (
+			day               TEXT PRIMARY KEY,
+			calls             INTEGER NOT NULL DEFAULT 0,
+			failures          INTEGER NOT NULL DEFAULT 0,
+			prompt_tokens     INTEGER NOT NULL DEFAULT 0,
+			completion_tokens INTEGER NOT NULL DEFAULT 0
+		)`,
+	}
+	for _, stmt := range statements {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("执行 v3.5 AI 能力迁移语句失败: %w", err)
+		}
+	}
+	return nil
 }
 
 // migrateV8 执行 v3.4 增量迁移：账号 TOTP 两步验证字段、成员-机器人权限表、API Token 过期时间与审计索引。

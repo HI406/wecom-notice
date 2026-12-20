@@ -12,6 +12,7 @@ import (
 	"time"
 	_ "time/tzdata" // 内嵌时区数据库，确保 scratch 镜像中也能加载 Asia/Shanghai 等 IANA 时区
 
+	"wecom-notice/internal/ai"
 	"wecom-notice/internal/config"
 	"wecom-notice/internal/httpapi"
 	"wecom-notice/internal/media"
@@ -64,10 +65,11 @@ func main() {
 	hookSvc := webhook.NewService(st, config.WebhookRetryDelays(), 16)
 	mediaSvc := media.New(cfg.DataDir, cfg.MediaMaxImageBytes)
 	mediaSvc.SetLimits(cfg.MediaMaxFileBytes, cfg.MediaStorageMaxMB<<20)
-	pl := pipeline.New(st, box, wecomClient, hookSvc, mediaSvc, cfg.PublicBaseURL, 8, 1000)
+	aiClient := ai.New(st, box)
+	pl := pipeline.New(st, box, wecomClient, hookSvc, mediaSvc, aiClient, cfg.PublicBaseURL, 8, 1000)
 	pl.Start()
 
-	srv, err := httpapi.New(cfg, st, box, wecomClient, hookSvc, pl, mediaSvc)
+	srv, err := httpapi.New(cfg, st, box, wecomClient, hookSvc, pl, mediaSvc, aiClient)
 	if err != nil {
 		slog.Error("初始化 HTTP 服务失败", "error", err)
 		os.Exit(1)
