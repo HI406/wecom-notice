@@ -120,7 +120,7 @@ func New(cfg *config.Config, st *store.Store, box *secure.Box, wc *wecom.Client,
 // 参数：无。
 // 返回值：http.Handler。
 func (s *Server) Handler() http.Handler {
-	return s.securityHeaders(s.recoverer(s.accessLog(s.mux)))
+	return s.securityHeaders(s.recoverer(s.accessLog(s.adminCSRF(s.mux))))
 }
 
 // registerRoutes 注册全部路由。Go 1.22 的 ServeMux 支持方法与路径参数模式。
@@ -505,6 +505,19 @@ func (s *Server) requestBaseURL(r *http.Request) string {
 		host = r.Host
 	}
 	return scheme + "://" + host
+}
+
+// adminCSRF 统一保护管理 API 的所有写请求，避免个别处理器遗漏 CSRF 校验。
+// 只对 /api/admin/ 下的非安全方法生效；其他路由（登录、企微回调、推送 API 与读取 API）保持各自认证。
+func (s *Server) adminCSRF(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/admin/") && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+			if !s.checkCSRF(w, r) {
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // checkCSRF 校验请求头 X-Requested-With 以及 Origin/Referer 同源，防止跨站请求伪造。

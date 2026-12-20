@@ -1,4 +1,4 @@
-/* 消息中转站管理后台前端逻辑（原生 JS，无构建步骤）。 */
+/* 消息中转站管理后台前端逻辑（原生 JS，由 scripts/build_frontend.py 统一打包并生成内容哈希）。 */
 (function () {
   'use strict';
 
@@ -7,7 +7,7 @@
   var state = {
     user: null,
     cleanup: [],
-    wizard: { botId: null, step: null, status: null, secret: null, webhookSecret: null, readToken: null },
+    wizard: { botId: null, step: null, status: null, secret: null },
     integrations: { botId: null, sendkey: null, extraSendKey: null, webhookSecret: null, lastToken: null },
     messages: { direction: '', q: '', from: '', to: '', botId: '', type: '', source: '', hasMedia: false, page: 1, size: 20, items: [], total: 0 },
     sendBotId: null,
@@ -278,7 +278,7 @@
     { path: '/messages', label: '消息记录', icon: 'inbox', adminOnly: false },
     { path: '/auto-reply', label: '自动回复', icon: 'wizard', adminOnly: true },
     { path: '/schedules', label: '定时发送', icon: 'clock', adminOnly: true },
-    { path: '/integrations', label: '接入后端', icon: 'plug', adminOnly: true },
+    { path: '/integrations', label: '通知接入', icon: 'plug', adminOnly: true },
     { path: '/users', label: '用户管理', icon: 'users', adminOnly: true },
     { path: '/settings', label: '系统设置', icon: 'settings', adminOnly: true }
   ];
@@ -291,7 +291,7 @@
     '/messages': { title: '消息记录' },
     '/auto-reply': { title: '自动回复' },
     '/schedules': { title: '定时发送' },
-    '/integrations': { title: '接入后端' },
+    '/integrations': { title: '通知接入' },
     '/users': { title: '用户管理' },
     '/settings': { title: '系统设置' }
   };
@@ -1015,15 +1015,141 @@
     return s;
   }
 
+  /* ---------------- 添加机器人：同一个配置向导的建档阶段 ---------------- */
+
+  var NEW_BOT_STEPS = ['配置名称', '企业 ID', '应用凭据', '确认创建'];
+
+  function renderNewBotProfileWizardBoot(view, existingRoutes) {
+    var C = window.WCOnboardingCore;
+    var p = { name: '', corpid: '', agentid: '', secret: '', step: 1, busy: false, notice: '', noticeKind: 'danger', routes: existingRoutes || [], bot: null };
+
+    function render(focus) {
+      var html = '<section class="int-page" aria-label="添加机器人">';
+      html += '<div class="int-page-head"><div><h1 id="nb-page-title" tabindex="-1">添加机器人</h1><p class="int-lead">一次只做一步，把应用配置建好。保存后会继续同一个配置向导，验证企业微信凭据并发送测试消息。</p></div><a class="btn btn-quiet btn-sm" href="/bots" data-link>返回机器人列表</a></div>';
+      if (p.bot) {
+        var created = p.bot;
+        html += '<div class="int-done card"><div class="int-done-mark">' + icon('check', 28) + '</div>' +
+          '<h2 id="nb-title" tabindex="-1">应用配置已保存</h2>' +
+          '<p class="int-desc">接下来验证企业微信凭据。验证通过后，同一个向导会继续带你发送测试消息、接通微信回复。</p>' +
+          '<div class="int-manage-kv"><span>配置名称</span><strong>' + esc(created.name) + '</strong><span>企业 ID</span><strong>' + esc(created.corpid) + '</strong><span>AgentId</span><strong>' + esc(String(created.agentid)) + '</strong><span>访问路径</span><strong>/' + esc(created.route_suffix) + '</strong><span>应用 Secret</span><strong>已加密保存</strong></div>' +
+          '<div class="int-result is-info"><strong>还没向企业微信发过消息</strong><p>保存成功只代表配置已建档；凭据是否有效、微信能否收到，由接下来的验证结果确认。</p></div>' +
+          '<div class="int-actions"><button type="button" class="btn btn-primary btn-lg" id="nb-continue">继续：验证应用凭据' + icon('arrowRight', 16) + '</button><span class="int-spacer"></span><a class="btn btn-ghost" href="/bots" data-link>稍后再配</a></div></div>';
+      } else {
+        var labels = NEW_BOT_STEPS, current = p.step;
+        html += '<ol class="int-progress" aria-label="建档进度">';
+        for (var i = 0; i < labels.length; i++) {
+          var n = i + 1, cls = n === current ? ' is-current' : (n < current ? ' is-done' : '');
+          html += '<li class="int-progress-step' + cls + '"' + (n === current ? ' aria-current="step"' : '') + '><span><span class="int-progress-num">' + (n < current ? '✓' : String(n)) + '</span><span class="int-progress-label">' + esc(labels[i]) + '</span></span></li>';
+        }
+        html += '</ol><div class="int-focus card"><form id="nb-form" novalidate>';
+        var notice = p.notice ? '<div id="nb-notice" class="int-result is-' + p.noticeKind + '" role="alert"><p>' + esc(p.notice) + '</p></div>' : '<div id="nb-notice" aria-live="assertive"></div>';
+        var actions = function (primary, label, busyLabel, busy) {
+          return '<div class="int-actions">' + (p.step > 1 ? '<button type="button" class="btn btn-ghost" id="nb-back"' + (busy ? ' disabled' : '') + '>' + icon('arrowLeft', 15) + '上一步</button>' : '') + '<span class="int-spacer"></span><button type="submit" class="btn btn-primary btn-lg" id="' + primary + '"' + (busy ? ' disabled' : '') + '>' + esc(busy ? busyLabel : label) + icon('arrowRight', 16) + '</button></div>';
+        };
+        if (p.step === 1) {
+          html += '<span class="int-eyebrow">第 1 步 / 共 4 步</span><h2 id="nb-title" tabindex="-1">给这份应用配置起个名字</h2>' +
+            '<p class="int-desc">只用于在本平台区分不同应用，不一定等于手机微信里显示的会话名，以后可以修改。</p>' +
+            '<div class="field int-field"><label for="nb-name"><span>配置名称</span><input class="input" id="nb-name" name="nb-name" autocomplete="off" placeholder="例如：运维提醒" value="' + esc(p.name) + '"></label><span class="hint">访问路径会自动生成，不用现在填写技术参数。</span></div>' + notice + actions('nb-next', '下一步', '下一步', false);
+        } else if (p.step === 2) {
+          html += '<span class="int-eyebrow">第 2 步 / 共 4 步</span><h2 id="nb-title" tabindex="-1">填写企业 ID</h2>' +
+            '<p class="int-desc">用来确认消息属于你的企业。同一家企业里，每个应用使用的企业 ID 都一样。</p>' +
+            '<div class="int-result is-info"><strong>在哪里找？</strong><p>企业微信管理后台 → 我的企业 → 企业信息 → 页面底部的「企业 ID」。</p></div>' +
+            '<div class="field int-field"><label for="nb-corpid"><span>企业 ID</span><input class="input mono" id="nb-corpid" name="nb-corpid" autocomplete="off" spellcheck="false" placeholder="例如 ww1234567890abcdef" value="' + esc(p.corpid) + '"></label></div>' + notice + actions('nb-next', '下一步', '下一步', false);
+        } else if (p.step === 3) {
+          html += '<span class="int-eyebrow">第 3 步 / 共 4 步</span><h2 id="nb-title" tabindex="-1">填写自建应用的 AgentId 和 Secret</h2>' +
+            '<p class="int-desc">打开你为这次通知准备的企业微信自建应用，复制下面两项。</p>' +
+            '<div class="int-result is-info"><strong>在哪里找？</strong><p>企业微信管理后台 → 应用管理 → 自建 → 点开应用。AgentId 是纯数字；Secret 点「查看」后会发到你的企业微信里。</p></div>' +
+            '<div class="field int-field"><label for="nb-agentid"><span>AgentId</span><input class="input mono" id="nb-agentid" name="nb-agentid" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="纯数字，例如 1000002" value="' + esc(p.agentid) + '"></label></div>' +
+            '<div class="field int-field"><label for="nb-secret"><span>应用 Secret</span><input class="input mono" id="nb-secret" name="nb-secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="粘贴应用的 Secret" value="' + esc(p.secret) + '"></label><span class="hint">Secret 会加密保存，页面不会回显明文。</span></div>' + notice + actions('nb-next', '核对信息', '核对信息', false);
+        } else {
+          var route = C.suggestRoute(p.name, p.routes);
+          html += '<span class="int-eyebrow">第 4 步 / 共 4 步</span><h2 id="nb-title" tabindex="-1">核对后创建配置</h2>' +
+            '<p class="int-desc">这一步只在消息中转站保存配置，还没有连接企业微信。创建后会立刻继续验证凭据。</p>' +
+            '<div class="int-manage-kv"><span>配置名称</span><strong>' + esc(p.name) + '</strong><span>企业 ID</span><strong>' + esc(p.corpid) + '</strong><span>AgentId</span><strong>' + esc(p.agentid) + '</strong><span>应用 Secret</span><strong>已填写，将加密保存</strong><span>访问路径</span><strong>/' + esc(route) + '（自动生成）</strong></div>' + notice + actions('nb-create', '创建并继续', '正在创建…', p.busy);
+        }
+        html += '</form></div>';
+      }
+      html += '</section>';
+      view.innerHTML = html;
+      bind();
+      if (focus) { var title = view.querySelector('#nb-title'); if (title) title.focus({ preventScroll: true }); window.scrollTo(0, 0); }
+    }
+
+    function bind() {
+      var cont = view.querySelector('#nb-continue'); if (cont) cont.addEventListener('click', function () {
+        var id = p.bot && p.bot.id; if (!id) return;
+        // 保存凭据验证入口，由现有七步向导从第 3 步接着验证、发测试消息、接通回调。
+        sessionStorage.setItem('wn_wizard_step_bot_' + id, '3');
+        navigate('/setup-wizard?bot=' + encodeURIComponent(String(id)));
+      });
+      var form = view.querySelector('#nb-form');
+      // 表单内提交支持键盘 Enter；校验失败留在当前步骤。
+      if (!form) return;
+      var back = view.querySelector('#nb-back');
+      if (back) back.addEventListener('click', function () { if (p.busy) return; p.notice = ''; p.step = Math.max(1, p.step - 1); render(true); });
+      var clearNotice = function () { p.notice = ''; var n = view.querySelector('#nb-notice'); if (n) { n.className = ''; n.innerHTML = ''; } };
+      var name = view.querySelector('#nb-name'); if (name) name.addEventListener('input', function () { p.name = name.value; clearNotice(); });
+      var corpid = view.querySelector('#nb-corpid'); if (corpid) corpid.addEventListener('input', function () { p.corpid = corpid.value; clearNotice(); });
+      var agentid = view.querySelector('#nb-agentid'); if (agentid) agentid.addEventListener('input', function () { p.agentid = agentid.value; clearNotice(); });
+      var secret = view.querySelector('#nb-secret'); if (secret) secret.addEventListener('input', function () { p.secret = secret.value; clearNotice(); });
+      form.addEventListener('submit', function (e) { e.preventDefault(); submit(); });
+    }
+
+    function fail(message, selector) {
+      p.notice = message; p.noticeKind = 'danger'; render(false);
+      if (selector) { var input = view.querySelector(selector); if (input) input.focus(); }
+    }
+
+    async function submit() {
+      if (p.busy) return;
+      p.notice = '';
+      if (p.step === 1) {
+        var vn = C.validateDisplayName(p.name);
+        if (!vn.ok) { fail(vn.message, '#nb-name'); return; }
+        p.name = vn.value; p.step = 2; render(true); return;
+      }
+      if (p.step === 2) {
+        var vc = C.validateCorpID(p.corpid);
+        if (!vc.ok) { fail(vc.message, '#nb-corpid'); return; }
+        p.corpid = vc.value; p.step = 3; render(true); return;
+      }
+      if (p.step === 3) {
+        var va = C.validateAgentId(p.agentid);
+        var vs = C.validateCorpSecret(p.secret);
+        if (!va.ok) { fail(va.message, '#nb-agentid'); return; }
+        if (!vs.ok) { fail(vs.message, '#nb-secret'); return; }
+        p.agentid = String(va.value); p.secret = vs.value; p.step = 4; render(true); return;
+      }
+      var payload;
+      try { payload = C.buildCreatePayload({ name: p.name, corpid: p.corpid, agentid: p.agentid, secret: p.secret }, p.routes); }
+      catch (e) { p.notice = e.message || '请检查填写内容。'; p.noticeKind = 'danger'; render(false); return; }
+      p.busy = true; render(false);
+      try {
+        var res = await api('/api/admin/bots', { method: 'POST', body: payload });
+        if (!res || res.ok !== true || !res.bot || !(Number(res.bot.id) > 0)) throw new Error('没有拿到新配置的编号。请先返回机器人列表确认是否已经创建，再决定是否重试。');
+        p.bot = res.bot; p.busy = false; p.secret = ''; p.notice = ''; render(true);
+      } catch (e) {
+        p.busy = false; p.notice = (e && e.message) || '创建没有成功，请检查填写内容后重试。'; p.noticeKind = 'danger'; render(false);
+      }
+    }
+
+    render(true);
+  }
+
   async function renderWizardPage() {
     var view = viewEl();
+    if (queryParam('new') === '1') {
+      if (!window.WCOnboardingCore) { view.innerHTML = errorHTML('页面脚本没有加载完整，请强制刷新后重试。'); return; }
+      view.innerHTML = loadingHTML();
+      try { var initial = await api('/api/admin/bots'); renderNewBotProfileWizardBoot(view, window.WCOnboardingCore.routesOf(initial.bots || [])); }
+      catch (e) { view.innerHTML = errorHTML(e.message); }
+      return;
+    }
     var qBot = parseInt(queryParam('bot') || '0', 10) || null;
     if (state.wizard.botId !== qBot) {
       state.wizard.botId = qBot;
       state.wizard.step = null;
       state.wizard.secret = null;
-      state.wizard.webhookSecret = null;
-      state.wizard.readToken = null;
     }
     view.innerHTML = loadingHTML();
     var s;
@@ -1226,38 +1352,12 @@
         devBox +
         '<div class="callout mt-16">' + icon('info', 17) + '<div>如果一直没收到：先确认第 5 步显示「已验证通过」；再确认企业微信「微信插件」允许成员接收和回复聊天消息，且你在应用可见范围内、已在微信里关注了插件。</div></div>' +
         '<div class="form-actions mt-12"><button class="btn btn-ghost btn-sm" type="button" id="wiz-check-inbound">' + icon('refresh', 14) + '我已在微信回复，检查一下</button></div>';
-    }
-    // step 7
-    var wh = s.webhook || { url: '', enabled: false, has_secret: false };
-    var whSecret = state.wizard.webhookSecret;
-    var readToken = state.wizard.readToken;
-    var sendUrl = bot.send_url;
-    var curlSample = 'curl -X POST "' + base + '/api/v1/messages?after_id=0&limit=50" \\\n  -H "Authorization: Bearer <你的读取 Token>"';
-    var curlCb = 'curl -s "' + sendUrl + '?sendkey=<你的 sendkey>&msg=你好，这是一条测试推送"';
-    var tokenBox = '';
-    if (whSecret) {
-      tokenBox += '<div class="secret-box"><div class="secret-label"><span>转发签名密钥（只显示这一次）</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(whSecret) + '">' + icon('copy', 13) + '复制</button></div><div class="secret-value">' + esc(whSecret) + '</div></div>';
-    }
-    if (readToken) {
-      tokenBox += '<div class="secret-box"><div class="secret-label"><span>拉取 API Token（只显示这一次）</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(readToken) + '">' + icon('copy', 13) + '复制</button></div><div class="secret-value">' + esc(readToken) + '</div></div>';
-    }
-    return '<h2>把你的后端接进来</h2>' +
-      '<p class="step-desc">收到微信回复后，我们提供两种方式交给你的后端程序：<strong>实时转发 webhook</strong> 和 <strong>按游标拉取的 API</strong>。可以只配一种，也可以两种都配（推荐，双保险）。</p>' +
-      '<div class="card" style="box-shadow:none;background:var(--surface-2);margin-bottom:16px"><div class="card-head" style="margin-bottom:10px"><div><h3 class="card-title">方式一：实时转发（webhook）</h3><p class="card-sub">收到消息后立刻 POST 到你填的地址，带 HMAC-SHA256 签名，失败自动重试 3 次。</p></div></div>' +
-      '<div class="field"><label for="wiz-webhook-url">后端接收地址</label><input class="input mono" id="wiz-webhook-url" placeholder="https://your-backend.example.com/wecom/notify" value="' + esc(wh.url || '') + '">' +
-      '<p class="hint">示例：<span class="mono">https://your-backend.example.com/wecom/notify</span>（换成你自己后端真实的接收地址，必须公网可访问；本机/内网地址不行）。没有后端程序？可以留空并关闭转发，直接点「完成配置，进入后台」；之后只用推送地址推微信即可。</p></div>' +
-      '<div class="form-actions"><label class="switch"><input type="checkbox" id="wiz-webhook-enabled" ' + (wh.enabled ? 'checked' : '') + '><span class="switch-track"></span><span>启用实时转发</span></label>' +
-      '<button class="btn btn-primary" type="button" id="wiz-save-webhook">保存转发配置</button>' +
-      (wh.has_secret ? '<button class="btn btn-ghost" type="button" id="wiz-regen-secret">' + icon('refresh', 14) + '重新生成签名密钥</button>' : '') +
-      '<button class="btn btn-ghost" type="button" id="wiz-test-webhook"' + (wh.has_secret && wh.url ? '' : ' disabled') + '>' + icon('send', 14) + '发送测试事件</button></div>' +
-      '<div id="wiz-webhook-result" class="mt-12"></div>' +
-      '<div class="hint mt-12">签名校验方式：<span class="mono">X-Wecom-Notice-Signature = "sha256=" + HMAC_SHA256(secret, timestamp + "." + 原始请求体)</span>，时间戳在 <span class="mono">X-Wecom-Notice-Timestamp</span> 头里。</div></div>' +
-      '<div class="card" style="box-shadow:none;background:var(--surface-2);margin-bottom:16px"><div class="card-head" style="margin-bottom:10px"><div><h3 class="card-title">方式二：拉取 API</h3><p class="card-sub">你的后端定时来拉取新消息，适合没有公网地址的后端程序。</p></div></div>' +
-      '<div class="form-actions"><button class="btn btn-soft" type="button" id="wiz-gen-read-token">' + icon('key', 15) + '生成读取 Token</button>' +
-      '<span class="badge">' + (s.read_token_count > 0 ? '已有 ' + s.read_token_count + ' 个 Token' : '还没有 Token') + '</span></div>' +
-      '<div class="code-block with-copy mt-12"><button class="code-copy" type="button" data-copy="' + esc(curlSample) + '">复制</button>' + esc(curlSample) + '</div></div>' +
-      tokenBox +
-      '<div class="callout">' + icon('info', 17) + '<div><strong>别忘了推送地址：</strong> 兼容 WeComchan 的调用方式：<div class="code-block with-copy mt-8" style="margin-bottom:0"><button class="code-copy" type="button" data-copy="' + esc(curlCb) + '">复制</button>' + esc(curlCb) + '</div><div class="hint mt-8">sendkey 可在「接入后端」页面生成和复制（页面只显示一次明文）。旧的 WeComChan 自定义 POST 模板怎么填，可照抄「接入后端」页第 1 节的示例：JSON 体只需 <span class="mono">{"sendkey":"你的新sendkey","msg":"消息内容","msg_type":"text"}</span>。</div></div></div>';
+    }    // 第7步只交接已完成的基础配置；推送与接收各自按目标逐步配置，避免在同一页堆叠两套接入说明。
+    var guideBotId = state.wizard.botId || (s.bot && s.bot.id) || 0;
+    return '<h2>基础配置已完成</h2>' +
+      '<p class="step-desc">当前应用已经可以收发消息。接下来只选择你真正要做的接入任务，不必一次看完所有配置。</p>' +
+      '<div class="callout">' + icon('info', 17) + '<div>只发通知：到新增的「通知接入」一步一步生成配置并真实发送测试。<br>接收微信回复：先看消息记录就能用；需要交给自己的服务时，再选择签名转发或只读拉取。现有配置不会被改动。</div></div>' +
+      '<div class="form-actions mt-16"><a class="btn btn-primary" href="/integrations?bot=' + encodeURIComponent(String(guideBotId)) + '" data-link>下一步：去通知接入</a><a class="btn btn-ghost" href="/messages?bot_id=' + encodeURIComponent(String(guideBotId)) + '" data-link>只看消息记录</a></div>';
   }
 
   function bindWizardStep(step, s) {
@@ -1418,70 +1518,6 @@
             renderWizardStep();
             if (state.wizard.status.inbound_count > 0) { toast('已经收到入站消息', 'ok'); } else { toast('还没收到，请再在微信里发一次试试', 'warn'); }
           } catch (e) { toast(e.message, 'err'); }
-        });
-      }
-    }
-    if (step === 7) {
-      var saveWh = document.getElementById('wiz-save-webhook');
-      if (saveWh) {
-        saveWh.addEventListener('click', async function () {
-          clearWizError();
-          var url = document.getElementById('wiz-webhook-url').value.trim();
-          var enabled = document.getElementById('wiz-webhook-enabled').checked;
-          if (enabled && !url) { showWizError('启用实时转发前请先填写后端接收地址'); return; }
-          saveWh.disabled = true;
-          try {
-            var res = await api(webhookPath(wizardBotId(), ''), { method: 'PUT', body: { url: url, enabled: enabled } });
-            if (res.secret) state.wizard.webhookSecret = res.secret;
-            await fetchGuideStatus();
-            renderWizardStep();
-            toast('转发配置已保存', 'ok');
-          } catch (e) { saveWh.disabled = false; showWizError(e.message); }
-        });
-      }
-      var regen = document.getElementById('wiz-regen-secret');
-      if (regen) {
-        regen.addEventListener('click', async function () {
-          var ok = await confirmDialog({ title: '重新生成签名密钥？', message: '重新生成后，旧密钥立即失效，你的后端程序需要同步更新签名校验用的密钥。', confirmText: '重新生成' });
-          if (!ok) return;
-          try {
-            var url = document.getElementById('wiz-webhook-url').value.trim();
-            var enabled = document.getElementById('wiz-webhook-enabled').checked;
-            var res = await api(webhookPath(wizardBotId(), ''), { method: 'PUT', body: { url: url, enabled: enabled, generate_secret: true } });
-            state.wizard.webhookSecret = res.secret || null;
-            await fetchGuideStatus();
-            renderWizardStep();
-            toast('已生成新的签名密钥，请复制保存', 'ok');
-          } catch (e) { showWizError(e.message); }
-        });
-      }
-      var testWh = document.getElementById('wiz-test-webhook');
-      if (testWh) {
-        testWh.addEventListener('click', async function () {
-          testWh.disabled = true;
-          testWh.textContent = '发送中…';
-          try {
-            var res = await api(webhookPath(wizardBotId(), '/test'), { method: 'POST' });
-            if (res.ok) {
-              document.getElementById('wiz-webhook-result').innerHTML = '<div class="callout ok">' + icon('check', 17) + '<div>' + esc(res.message || '测试事件已送达') + ' · 响应：' + esc(res.response || '(空)') + '</div></div>';
-            } else {
-              document.getElementById('wiz-webhook-result').innerHTML = '<div class="callout err">' + icon('warning', 17) + '<div>发送失败：' + esc(res.error || '未知错误') + (res.status_code ? '（HTTP ' + res.status_code + '）' : '') + '</div></div>';
-            }
-          } catch (e) { showWizError(e.message); }
-          finally { testWh.disabled = false; testWh.innerHTML = icon('send', 14) + '发送测试事件'; }
-        });
-      }
-      var genRead = document.getElementById('wiz-gen-read-token');
-      if (genRead) {
-        genRead.addEventListener('click', async function () {
-          genRead.disabled = true;
-          try {
-            var res = await api('/api/admin/tokens', { method: 'POST', body: { name: '后端读取', bot_id: state.wizard.botId || 0 } });
-            state.wizard.readToken = res.token;
-            await fetchGuideStatus();
-            renderWizardStep();
-            toast('已生成读取 Token，请复制保存', 'ok');
-          } catch (e) { genRead.disabled = false; showWizError(e.message); }
         });
       }
     }
@@ -2009,308 +2045,15 @@
   /* ---------------- 接入后端页 ---------------- */
 
   async function renderIntegrationsPage() {
-    var view = viewEl();
-    view.innerHTML = loadingHTML();
-    var bots = [];
-    try {
-      var rb = await api('/api/admin/bots');
-      bots = rb.bots || [];
-    } catch (e) { bots = []; }
-    var qBot = parseInt(queryParam('bot') || '0', 10) || null;
-    if (qBot && state.integrations.botId !== qBot) {
-      state.integrations.botId = qBot;
-      state.integrations.sendkey = null;
-      state.integrations.extraSendKey = null;
-      state.integrations.webhookSecret = null;
-      state.integrations.lastToken = null;
-    }
-    if (!state.integrations.botId || !bots.some(function (b) { return b.id === state.integrations.botId; })) {
-      state.integrations.botId = bots.length ? bots[0].id : null;
-    }
-    var botId = state.integrations.botId || 0;
-    var botData, whData, tokData, delData, sendKeysData;
-    try {
-      var results = await Promise.all([
-        api(botId ? '/api/admin/bots/' + botId : '/api/admin/bot'),
-        api(webhookPath(botId, '')),
-        api('/api/admin/tokens'),
-        api('/api/admin/deliveries?limit=30'),
-        botId ? api(botPath(botId, '/sendkeys')) : Promise.resolve({ keys: [] })
-      ]);
-      botData = results[0].bot;
-      whData = results[1].webhook;
-      tokData = results[2].tokens || [];
-      delData = results[3].deliveries || [];
-      sendKeysData = results[4] || { keys: [] };
-    } catch (e) {
-      view.innerHTML = errorHTML(e.message);
+    if (!window.WCIntegrations || typeof window.WCIntegrations.mount !== 'function') {
+      viewEl().innerHTML = errorHTML('页面脚本没有加载完整，请强制刷新后重试。');
       return;
     }
-    var botSelectHTML = '';
-    if (bots.length > 0) {
-      botSelectHTML = '<label class="small muted" for="int-bot-select" style="display:flex;align-items:center;gap:8px">当前机器人 <select class="select" id="int-bot-select">' +
-        bots.map(function (b) {
-          var sel = b.id === botId ? ' selected' : '';
-          return '<option value="' + b.id + '"' + sel + '>' + esc(b.name) + '（/' + esc(b.route_suffix) + '）</option>';
-        }).join('') + '</select></label>';
-    }
-    var base = location.origin;
-    var sendKey = state.integrations.sendkey;
-    var extraSendKey = state.integrations.extraSendKey;
-    var whSecret = state.integrations.webhookSecret;
-    var lastToken = state.integrations.lastToken;
-    var extraKeys = sendKeysData.keys || [];
-    var extraKeyRows = extraKeys.length === 0 ?
-      '<div class="empty-state" style="padding:20px"><p>还没有额外推送令牌。可以为不同脚本分别生成，单独撤销时不影响主 sendkey。</p></div>' :
-      '<div class="table-wrap"><table><thead><tr><th>名称</th><th>令牌提示</th><th>创建时间</th><th>最近使用</th><th></th></tr></thead><tbody>' +
-      extraKeys.map(function (k) {
-        return '<tr><td>' + esc(k.name) + '</td><td class="mono small">' + esc(k.key_hint || '—') + '</td>' +
-          '<td class="td-muted td-nowrap">' + esc(fmtShort(k.created_at)) + '</td><td class="td-muted td-nowrap">' + (k.last_used_at ? esc(fmtShort(k.last_used_at)) : '从未使用') + '</td>' +
-          '<td><button class="btn btn-danger btn-sm" type="button" data-del-sendkey="' + k.id + '" data-del-sendkey-name="' + esc(k.name) + '">撤销</button></td></tr>';
-      }).join('') + '</tbody></table></div>';
-    var extraKeyHTML =
-      '<div class="mt-16"><div class="field-label" style="margin-bottom:6px">额外推送令牌（仅向当前机器人发送）</div>' +
-      '<p class="hint">每个令牌都可以独立用于 <span class="mono">/api/v1/send</span> 或 <span class="mono">/api/admin/bot/send</span>，适合分配给不同脚本或服务；撤销后立即失效。</p>' +
-      (extraSendKey ? '<div class="secret-box"><div class="secret-label"><span>新的额外推送令牌（只显示这一次）</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(extraSendKey) + '">' + icon('copy', 13) + '复制</button></div><div class="secret-value">' + esc(extraSendKey) + '</div></div>' : '') +
-      (botId ? '<div class="copy-row mt-8"><input class="input" id="int-extra-key-name" placeholder="令牌名称，例如 监控脚本" maxlength="40"><button class="btn btn-soft" type="button" id="int-new-sendkey">' + icon('plus', 15) + '生成额外令牌</button></div>' + extraKeyRows : '<p class="hint">请先创建机器人后再生成额外推送令牌。</p>') +
-      '</div>';
-
-    var sendUrl = botData.send_url || '';
-    var exampleSendKey = sendKey || '<你的 sendkey>';
-    var sendCurl = 'curl -s "' + sendUrl + '?sendkey=' + exampleSendKey + '&msg=' + encodeURIComponent('来自脚本的推送') + '"';
-    var postCurl = "curl -X POST '" + sendUrl + "' \\\n  -H 'Content-Type: application/json' \\\n  -d '" + JSON.stringify({ sendkey: exampleSendKey, msg: '测试消息', msg_type: 'text' }) + "'";
-    // 旧 WeComChan / 自定义 POST 推送平台的 JSON 请求体示例（占位符原样留在 msg 内由旧平台替换）。
-    var pushExampleA = JSON.stringify({
-      sendkey: exampleSendKey,
-      msg: '📩 {{nodeName}} - {{title}}\n💬 {{message}}\n📤 {{type}}\n🕒 {{timestamp}}',
-      msg_type: 'text'
-    }, null, 2);
-    var pushExampleB = JSON.stringify({
-      sendkey: exampleSendKey,
-      msg: '📩 短信通知\n\n📌 发送者: {sender}\n🏷️ 标签: {remark}\n📄 内容: {message}\n🕒 时间: {timestamp}',
-      msg_type: 'text'
-    }, null, 2);
-    var pushExampleC = JSON.stringify({
-      sendkey: exampleSendKey,
-      msg: '【测试】你好，这是一条来自旧脚本的推送',
-      msg_type: 'text'
-    }, null, 2);
-    // 实时转发 webhook 时，后端会收到的示例请求体。
-    var webhookExample = JSON.stringify({
-      event: 'message.received',
-      message_id: 123,
-      bot: botData.route_suffix || 'sms',
-      from: '张三',
-      type: 'text',
-      content: '收到，谢谢',
-      media_id: '',
-      received_at: '2026-12-20T15:00:00+08:00'
-    }, null, 2);
-    var apiCurl = 'curl -s "' + base + '/api/v1/messages?after_id=0&limit=50&direction=in" \\\n  -H "Authorization: Bearer ' + (lastToken || '<你的读取 Token>') + '"';
-    var jsExample = "const res = await fetch('" + base + "/api/v1/messages?after_id=0&limit=50', {\n  headers: { Authorization: 'Bearer " + (lastToken || '<你的读取 Token>') + "' }\n});\nconst data = await res.json();\nfor (const msg of data.messages) {\n  console.log(msg.id, msg.from, msg.content);\n}";
-
-    var deliveriesHTML = delData.length === 0 ? '<div class="empty-state"><div class="empty-icon">' + icon('inbox', 22) + '</div><h3>还没有转发记录</h3><p>收到微信回复后，投递结果会显示在这里。</p></div>' :
-      '<div class="table-wrap"><table><thead><tr><th>时间</th><th>来自</th><th>消息</th><th>状态</th><th>尝试</th><th>结果</th><th></th></tr></thead><tbody>' +
-      delData.map(function (d) {
-        var badge = d.status === 'success' ? '<span class="badge ok">成功</span>' : d.status === 'failed' ? '<span class="badge err">失败</span>' : '<span class="badge warn">重试中</span>';
-        return '<tr><td class="td-muted td-nowrap">' + esc(fmtShort(d.created_at)) + '</td><td>' + esc(d.message_sender || '—') + '</td>' +
-          '<td><div class="cell-ellipsis" title="' + esc(d.message_content || '') + '">' + esc(d.message_content || '—') + '</div></td>' +
-          '<td>' + badge + '</td><td class="td-muted">' + d.attempts + ' 次</td>' +
-          '<td class="td-muted"><div class="cell-ellipsis" title="' + esc(d.last_error || '') + '">' + (d.status === 'success' ? 'HTTP ' + d.last_status_code : esc(d.last_error || '—')) + '</div></td>' +
-          '<td>' + (d.status === 'failed' ? '<button class="btn btn-ghost btn-sm" type="button" data-retry="' + d.id + '">重试</button>' : '') + '</td></tr>';
-      }).join('') + '</tbody></table></div>';
-
-    var nowMs = Date.now();
-    var tokenRows = tokData.length === 0 ? '<div class="empty-state" style="padding:24px"><p>还没有读取 Token。点「生成读取 Token」创建一个。</p></div>' :
-      '<div class="table-wrap"><table><thead><tr><th>名称</th><th>所属机器人</th><th>Token 提示</th><th>创建时间</th><th>有效期至</th><th>最近使用</th><th></th></tr></thead><tbody>' +
-      tokData.map(function (t) {
-        var scope = t.bot_id > 0 ? esc(t.bot_name || ('机器人 #' + t.bot_id)) : '全部机器人';
-        var expiry = '永不过期';
-        if (t.expires_at) {
-          var expMs = Date.parse(t.expires_at);
-          expiry = expMs && expMs <= nowMs ? '<span class="badge err">已过期</span> ' + esc(fmtShort(t.expires_at)) : '<span class="badge warn">' + esc(fmtShort(t.expires_at)) + '</span>';
-        }
-        return '<tr><td>' + esc(t.name) + '</td><td class="td-nowrap">' + scope + '</td><td class="mono small">' + esc(t.token_hint) + '</td><td class="td-muted td-nowrap">' + esc(fmtShort(t.created_at)) + '</td><td class="td-nowrap">' + expiry + '</td><td class="td-muted td-nowrap">' + (t.last_used_at ? esc(fmtShort(t.last_used_at)) : '—') + '</td>' +
-          '<td><button class="btn btn-danger btn-sm" type="button" data-revoke="' + t.id + '">撤销</button></td></tr>';
-      }).join('') + '</tbody></table></div>';
-
-    view.innerHTML =
-      '<div class="page-head"><div><h1>接入后端</h1><p>推送地址、实时转发和拉取 API 都在这里管理。所有密钥只显示一次，请及时复制保存。</p></div>' +
-      '<div class="flex gap-8 wrap">' + botSelectHTML + '</div></div>' +
-
-      '<div class="card"><div class="card-head"><div><h3 class="card-title">1. 推送到微信（脚本 → 机器人）</h3><p class="card-sub">兼容 WeComchan 的调用方式：GET 或 POST 都可以，支持 query、JSON、表单参数。</p></div></div>' +
-      '<div class="field"><label>推送地址</label><div class="copy-row"><input class="input mono" readonly value="' + esc(botData.send_url) + '"><button class="btn btn-ghost" type="button" data-copy="' + esc(botData.send_url) + '">' + icon('copy', 15) + '复制</button></div></div>' +
-      '<div class="field"><label>推送口令 sendkey</label><div class="copy-row"><input class="input mono" readonly value="' + esc(botData.sendkey_hint || '还没有生成，点右侧按钮生成') + '"><button class="btn btn-primary" type="button" id="int-regen-sendkey">' + icon('key', 15) + '生成 / 重置 sendkey</button></div>' +
-      '<p class="hint">明文只在生成时显示一次；如果忘了，重新生成后更新脚本里的 sendkey 即可。</p></div>' +
-      (sendKey ? '<div class="secret-box"><div class="secret-label"><span>新的 sendkey（只显示这一次）</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(sendKey) + '">' + icon('copy', 13) + '复制</button></div><div class="secret-value">' + esc(sendKey) + '</div></div>' : '') +
-      '<div class="code-block with-copy"><button class="code-copy" type="button" data-copy="' + esc(sendCurl) + '">复制</button>' + esc(sendCurl) + '</div>' +
-      '<p class="hint">支持参数：<span class="mono">sendkey</span>、<span class="mono">msg</span>、<span class="mono">msg_type=text|markdown|image|textcard</span>、可选 <span class="mono">touser / toparty / totag</span>；图片可传 <span class="mono">image_base64</span> 或 <span class="mono">image_url</span>；链接卡片可传 <span class="mono">title / description / url / btntxt</span>。也可以 POST JSON 到 <span class="mono">' + esc(base) + '/api/v1/send</span>，带 <span class="mono">Authorization: Bearer &lt;sendkey&gt;</span>。</p>' +
-      '<details open class="mt-12" style="border:1px solid var(--border);border-radius:12px;padding:12px 14px;background:var(--surface-2)">' +
-      '<summary style="cursor:pointer;font-weight:600">不会填？点这里看旧 WeComChan / 推送通道填写示例（小白照抄）</summary>' +
-      '<div class="table-wrap mt-12"><table><thead><tr><th>旧配置里的字段</th><th>在新页面怎么填</th></tr></thead><tbody>' +
-      '<tr><td>推送 URL / URL 地址 / Webhook 地址</td><td>填第 1 节上方显示的 <strong>推送地址</strong>（点复制），当前为 <span class="mono">' + esc(sendUrl) + '</span>；每个机器人地址不同，以页面显示为准，不要继续用旧地址（例如旧的 <span class="mono">wecomchan.</span> 开头的地址）。</td></tr>' +
-      '<tr><td>sendkey / 推送口令</td><td>先点上方「生成 / 重置 sendkey」，复制只显示一次的 <span class="mono">sk_...</span> 新口令；<strong>旧系统里的 sendkey（如 example）不能用</strong>。把下面模板里的 <span class="mono">&lt;你的 sendkey&gt;</span> 换成新口令。</td></tr>' +
-      '<tr><td>类型 / Body 类型 / 推送方式</td><td>选 <span class="mono">JSON</span> + <span class="mono">POST</span>（请求头 <span class="mono">Content-Type: application/json</span>）；旧平台里叫「自定义 POST / 自定义模板」就选这个。</td></tr>' +
-      '<tr><td>msg_type</td><td>固定写 <span class="mono">"text"</span>（纯文本，微信端显示最稳）。</td></tr>' +
-      '<tr><td>msg / 消息内容</td><td>把所有想显示的内容都放进 <span class="mono">"msg"</span> 字符串里；旧变量 <span class="mono">{{message}}</span>、<span class="mono">{{nodeName}}</span>、<span class="mono">{{title}}</span>、<span class="mono">{sender}</span>、<span class="mono">{remark}</span>、<span class="mono">{timestamp}</span> 原样留在 <span class="mono">"msg"</span> 里即可，旧平台会自动替换。</td></tr>' +
-      '<tr><td>其它字段（sender / remark / timestamp 等单独字段）</td><td>本系统不读取这些字段，单独放不会显示；必须拼进 <span class="mono">"msg"</span> 字符串里。</td></tr>' +
-      '</tbody></table></div>' +
-      '<div class="field mt-12"><label>模板 A：对应旧配置里的 <span class="mono">{{nodeName}} / {{title}} / {{message}} / {{type}} / {{timestamp}}</span></label>' +
-      '<div class="code-block with-copy"><button class="code-copy" type="button" data-copy="' + esc(pushExampleA) + '">复制</button>' + esc(pushExampleA) + '</div></div>' +
-      '<div class="field"><label>模板 B：对应旧配置里的 <span class="mono">{sender} / {remark} / {message} / {timestamp}</span></label>' +
-      '<div class="code-block with-copy"><button class="code-copy" type="button" data-copy="' + esc(pushExampleB) + '">复制</button>' + esc(pushExampleB) + '</div></div>' +
-      '<div class="field"><label>模板 C：最简单，不用任何变量（先拿它测试能不能通）</label>' +
-      '<div class="code-block with-copy"><button class="code-copy" type="button" data-copy="' + esc(pushExampleC) + '">复制</button>' + esc(pushExampleC) + '</div></div>' +
-      '<div class="field"><label>或者用命令行 POST JSON 测试（把 <span class="mono">&lt;你的 sendkey&gt;</span> 换成真实口令）</label>' +
-      '<div class="code-block with-copy"><button class="code-copy" type="button" data-copy="' + esc(postCurl) + '">复制</button>' + esc(postCurl) + '</div></div>' +
-      '<p class="hint">本系统只读取 <span class="mono">sendkey</span>、<span class="mono">msg</span>、<span class="mono">msg_type</span>（以及可选的 touser/toparty/totag 等）。sendkey 放在 JSON 里或 URL 的 <span class="mono">?sendkey=...</span> 二选一即可；表情符号只是装饰，可以保留也可以删掉。</p>' +
-      '</details>' +
-      extraKeyHTML + '</div>' +
-
-      '<div class="card"><div class="card-head"><div><h3 class="card-title">2. 接收微信回复 → 实时转发到你的后端</h3><p class="card-sub">配置后，每条微信回复都会带 HMAC-SHA256 签名 POST 到下面的地址；失败会按 1s / 5s / 25s 重试 3 次。</p></div></div>' +
-      '<div class="field"><label for="int-wh-url">后端接收地址</label><input class="input mono" id="int-wh-url" placeholder="https://your-backend.example.com/wecom/notify" value="' + esc(whData.url || '') + '">' +
-      '<p class="hint">怎么填：换成你自己后端程序真实的接收地址，必须以 <span class="mono">http://</span> 或 <span class="mono">https://</span> 开头且公网可访问，例如 <span class="mono">https://your-backend.example.com/wecom/notify</span>；本机地址（127.0.0.1 / localhost）和内网 IP 不行。</p></div>' +
-      '<div class="callout warn mt-12">' + icon('info', 17) + '<div><strong>小白提示：这一节不是必填！</strong> 如果你只是想把消息推送到微信（继续用旧 WeComChan / 自定义 POST 的方式），只用第 1 节就够了，这里可以留空并保持「启用实时转发」关闭。只有你自己有后端程序、需要实时接收微信回复时才需要填；不会写后端就跳过这一节，直接在「消息记录」页面查看回复，或在第 3 节生成只读 Token 拉取。</div></div>' +
-      '<details class="mt-12"><summary class="small muted" style="cursor:pointer">我的后端会收到什么？（点开看示例请求体，不会写后端可跳过）</summary>' +
-      '<div class="code-block with-copy mt-8"><button class="code-copy" type="button" data-copy="' + esc(webhookExample) + '">复制</button>' + esc(webhookExample) + '</div>' +
-      '<p class="hint">后端收到后返回 HTTP 200 即可；非 200 或超时会按 1s / 5s / 25s 重试 3 次。签名校验用页面生成的签名密钥，按 <span class="mono">HMAC_SHA256(secret, timestamp + "." + 原始请求体)</span> 计算。</p></details>' +
-      '<div class="form-actions"><label class="switch"><input type="checkbox" id="int-wh-enabled" ' + (whData.enabled ? 'checked' : '') + '><span class="switch-track"></span><span>启用实时转发</span></label>' +
-      '<button class="btn btn-primary" type="button" id="int-save-wh">保存转发配置</button>' +
-      '<button class="btn btn-ghost" type="button" id="int-regen-wh-secret">' + icon('refresh', 15) + '重新生成签名密钥</button>' +
-      '<button class="btn btn-ghost" type="button" id="int-test-wh"' + (whData.has_secret && whData.url ? '' : ' disabled') + '>' + icon('send', 15) + '发送测试事件</button>' +
-      (whData.has_secret ? '<span class="badge ok">签名密钥已配置</span>' : '<span class="badge warn">还没有签名密钥</span>') + '</div>' +
-      (whSecret ? '<div class="secret-box"><div class="secret-label"><span>签名密钥（只显示这一次，请复制到后端）</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(whSecret) + '">' + icon('copy', 13) + '复制</button></div><div class="secret-value">' + esc(whSecret) + '</div></div>' : '') +
-      '<div id="int-wh-result" class="mt-12"></div>' +
-      '<div class="callout mt-12">' + icon('info', 17) + '<div>请求头：<span class="mono">X-Wecom-Notice-Timestamp</span>、<span class="mono">X-Wecom-Notice-Signature: sha256=…</span>、<span class="mono">X-Wecom-Event</span>；签名公式：<span class="mono">HMAC_SHA256(secret, timestamp + "." + 原始请求体)</span>。</div></div>' +
-      '<hr class="divider"><div class="card-head" style="margin-bottom:10px"><div><h3 class="card-title">最近投递记录</h3><p class="card-sub">失败的消息不会丢，消息本体始终保存在「消息记录」里。</p></div><button class="btn btn-ghost btn-sm" type="button" id="int-refresh">' + icon('refresh', 14) + '刷新</button></div>' +
-      deliveriesHTML + '</div>' +
-
-      '<div class="card"><div class="card-head"><div><h3 class="card-title">3. 后端拉取消息 API</h3><p class="card-sub">使用只读 Token 按游标拉取，适合没有公网地址的后端程序。新生成的 Token 仅限读取当前选中机器人「' + esc(botData.name) + '」。</p></div>' +
-      '<div class="flex gap-8 wrap"><select class="select select-sm" id="int-token-expiry" aria-label="Token 有效期"><option value="0">永不过期</option><option value="30">30 天有效</option><option value="90" selected>90 天有效</option><option value="365">365 天有效</option></select>' +
-      '<button class="btn btn-primary btn-sm" type="button" id="int-new-token">' + icon('plus', 15) + '生成读取 Token</button></div></div>' +
-      '<p class="hint">小白用法：① 点右上角「生成读取 Token」；② 复制只显示一次的 Token 并保存好；③ 把下面 curl 示例里的 <span class="mono">&lt;你的读取 Token&gt;</span> 换成它，复制到电脑终端运行，能看到 JSON 返回就说明通了。每次用返回的 <span class="mono">next_after_id</span> 作为下一次的 <span class="mono">after_id</span>，就不会重复读旧消息。</p>' +
-      (lastToken ? '<div class="secret-box"><div class="secret-label"><span>新的读取 Token（只显示这一次）</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(lastToken) + '">' + icon('copy', 13) + '复制</button></div><div class="secret-value">' + esc(lastToken) + '</div></div>' : '') +
-      tokenRows +
-      '<div class="mt-16"><div class="field-label" style="margin-bottom:6px">接口说明</div><div class="code-block with-copy"><button class="code-copy" type="button" data-copy="' + esc(apiCurl) + '">复制</button>' + esc(apiCurl) + '</div>' +
-      '<p class="hint">参数：<span class="mono">after_id</span>（上次返回的 next_after_id，首次传 0 或不传）、<span class="mono">limit</span>（默认 50，最大 200）、<span class="mono">direction</span>（in / out）、<span class="mono">bot</span>（按机器人路由过滤，仅作用于全部机器人 Token）。返回 <span class="mono">messages</span>（每条带 <span class="mono">bot_id / bot_route / bot_name</span>）、<span class="mono">next_after_id</span>、<span class="mono">has_more</span>。</p>' +
-      '<div class="code-block with-copy"><button class="code-copy" type="button" data-copy="' + esc(jsExample) + '">复制</button>' + esc(jsExample) + '</div></div></div>';
-
-    // 事件绑定
-    var intBotSelect = document.getElementById('int-bot-select');
-    if (intBotSelect) {
-      intBotSelect.addEventListener('change', function () {
-        state.integrations.botId = Number(intBotSelect.value);
-        state.integrations.sendkey = null;
-        state.integrations.extraSendKey = null;
-        state.integrations.webhookSecret = null;
-        state.integrations.lastToken = null;
-        renderIntegrationsPage();
-      });
-    }
-    var regen = document.getElementById('int-regen-sendkey');
-    regen.addEventListener('click', async function () {
-      var ok = await confirmDialog({ title: '生成新的 sendkey？', message: '旧 sendkey 会立即失效，你现有的推送脚本需要更新成新的 sendkey。', confirmText: '生成' });
-      if (!ok) return;
-      try {
-        var res = await api(botPath(botId, '/regenerate-sendkey'), { method: 'POST' });
-        state.integrations.sendkey = res.sendkey;
-        renderIntegrationsPage();
-        toast('已生成新的 sendkey', 'ok');
-      } catch (e) { toast(e.message, 'err'); }
-    });
-    var newSendKeyBtn = document.getElementById('int-new-sendkey');
-    if (newSendKeyBtn) {
-      newSendKeyBtn.addEventListener('click', async function () {
-        var nameInput = document.getElementById('int-extra-key-name');
-        var name = nameInput ? nameInput.value.trim() : '';
-        newSendKeyBtn.disabled = true;
-        try {
-          var res = await api(botPath(botId, '/sendkeys'), { method: 'POST', body: { name: name || '推送令牌' } });
-          state.integrations.extraSendKey = res.sendkey;
-          renderIntegrationsPage();
-          toast('已生成额外推送令牌', 'ok');
-        } catch (e) { toast(e.message, 'err'); newSendKeyBtn.disabled = false; }
-      });
-    }
-    view.querySelectorAll('[data-del-sendkey]').forEach(function (btn) {
-      btn.addEventListener('click', async function () {
-        var keyName = btn.getAttribute('data-del-sendkey-name') || '该令牌';
-        var ok = await confirmDialog({ title: '撤销这个推送令牌？', message: '撤销后，使用「' + keyName + '」的程序会立刻收到 401，且无法恢复明文；如仍需使用请重新生成。', confirmText: '撤销', danger: true });
-        if (!ok) return;
-        try {
-          await api('/api/admin/sendkeys/' + btn.getAttribute('data-del-sendkey'), { method: 'DELETE' });
-          state.integrations.extraSendKey = null;
-          renderIntegrationsPage();
-          toast('推送令牌已撤销', 'ok');
-        } catch (e) { toast(e.message, 'err'); }
-      });
-    });
-    document.getElementById('int-save-wh').addEventListener('click', async function () {
-      var url = document.getElementById('int-wh-url').value.trim();
-      var enabled = document.getElementById('int-wh-enabled').checked;
-      if (enabled && !url) { toast('启用转发前请先填写后端接收地址', 'err'); return; }
-      try {
-        var res = await api(webhookPath(botId, ''), { method: 'PUT', body: { url: url, enabled: enabled } });
-        if (res.secret) state.integrations.webhookSecret = res.secret;
-        renderIntegrationsPage();
-        toast('转发配置已保存', 'ok');
-      } catch (e) { toast(e.message, 'err'); }
-    });
-    document.getElementById('int-regen-wh-secret').addEventListener('click', async function () {
-      var ok = await confirmDialog({ title: '重新生成签名密钥？', message: '旧密钥会立即失效，你的后端程序需要同步更新签名校验使用的密钥。', confirmText: '重新生成' });
-      if (!ok) return;
-      try {
-        var url = document.getElementById('int-wh-url').value.trim();
-        var enabled = document.getElementById('int-wh-enabled').checked;
-        var res = await api(webhookPath(botId, ''), { method: 'PUT', body: { url: url, enabled: enabled, generate_secret: true } });
-        if (res.secret) state.integrations.webhookSecret = res.secret;
-        renderIntegrationsPage();
-        toast('已生成新的签名密钥', 'ok');
-      } catch (e) { toast(e.message, 'err'); }
-    });
-    var testWh = document.getElementById('int-test-wh');
-    testWh.addEventListener('click', async function () {
-      testWh.disabled = true;
-      testWh.textContent = '发送中…';
-      try {
-        var res = await api(webhookPath(botId, '/test'), { method: 'POST' });
-        document.getElementById('int-wh-result').innerHTML = res.ok ?
-          '<div class="callout ok">' + icon('check', 17) + '<div>' + esc(res.message || '测试事件已送达') + ' · 响应：' + esc(res.response || '(空)') + '</div></div>' :
-          '<div class="callout err">' + icon('warning', 17) + '<div>发送失败：' + esc(res.error || '未知错误') + (res.status_code ? '（HTTP ' + res.status_code + '）' : '') + '</div></div>';
-      } catch (e) { toast(e.message, 'err'); }
-      finally { testWh.disabled = false; testWh.innerHTML = icon('send', 15) + '发送测试事件'; }
-    });
-    document.getElementById('int-refresh').addEventListener('click', function () { renderIntegrationsPage(); });
-    view.querySelectorAll('[data-retry]').forEach(function (btn) {
-      btn.addEventListener('click', async function () {
-        btn.disabled = true;
-        try {
-          await api('/api/admin/deliveries/' + btn.getAttribute('data-retry') + '/retry', { method: 'POST' });
-          toast('已发起重新转发', 'ok');
-          setTimeout(function () { renderIntegrationsPage(); }, 600);
-        } catch (e) { toast(e.message, 'err'); btn.disabled = false; }
-      });
-    });
-    document.getElementById('int-new-token').addEventListener('click', async function () {
-      var expSel = document.getElementById('int-token-expiry');
-      var expiresInDays = expSel ? parseInt(expSel.value, 10) || 0 : 0;
-      try {
-        var res = await api('/api/admin/tokens', { method: 'POST', body: { name: '后端读取', bot_id: botId, expires_in_days: expiresInDays } });
-        state.integrations.lastToken = res.token;
-        renderIntegrationsPage();
-        toast('已生成读取 Token', 'ok');
-      } catch (e) { toast(e.message, 'err'); }
-    });
-    view.querySelectorAll('[data-revoke]').forEach(function (btn) {
-      btn.addEventListener('click', async function () {
-        var ok = await confirmDialog({ title: '撤销这个 Token？', message: '撤销后，使用这个 Token 的后端程序会立刻收到 401，需要换用新 Token。', confirmText: '撤销', danger: true });
-        if (!ok) return;
-        try {
-          await api('/api/admin/tokens/' + btn.getAttribute('data-revoke'), { method: 'DELETE' });
-          renderIntegrationsPage();
-          toast('Token 已撤销', 'ok');
-        } catch (e) { toast(e.message, 'err'); }
-      });
+    var view = viewEl();
+    return window.WCIntegrations.mount(view, {
+      api: api, esc: esc, icon: icon, toast: toast,
+      confirmDialog: confirmDialog, openModal: openModal, closeModal: closeModal,
+      registerCleanup: registerCleanup, navigate: navigate, fmtTime: fmtTime
     });
   }
 
@@ -2362,7 +2105,7 @@
       '<button class="btn btn-primary" type="button" id="bots-add">' + icon('plus', 16) + '添加机器人</button></div>' +
       (bots.length === 0 ? '<div class="card"><div class="empty-state"><div class="empty-icon">' + icon('chat', 22) + '</div><h3>还没有机器人</h3><p>点击右上角「添加机器人」创建一个。</p></div></div>' : '<div class="bot-grid">' + cards + '</div>');
 
-    document.getElementById('bots-add').addEventListener('click', function () { openBotModal(null); });
+    document.getElementById('bots-add').addEventListener('click', function () { navigate('/setup-wizard?new=1'); });
     view.querySelectorAll('[data-bot-edit]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var id = Number(btn.getAttribute('data-bot-edit'));
@@ -2393,6 +2136,8 @@
   }
 
   function openBotModal(bot) {
+    // 新增只走统一的配置向导；这个弹窗只负责已有应用的高级字段编辑。
+    if (!bot) { navigate('/setup-wizard?new=1'); return; }
     var isEdit = !!bot;
     var b = bot || { name: '', route_suffix: '', corpid: '', agentid: '', touser: '@all', toparty: '', totag: '', enabled: true };
     openModal({
