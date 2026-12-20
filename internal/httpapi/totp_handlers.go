@@ -109,10 +109,18 @@ func (s *Server) handleTOTPSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(user.Username, "totp_setup_started", "开始设置两步验证", clientIP(r))
+	otpauthURL := auth.BuildOTPAuthURL(totpIssuer, user.Username, secret)
+	qrSVG := ""
+	if svg, qrErr := auth.EncodeQRCodeSVG(otpauthURL); qrErr != nil {
+		slog.Warn("生成两步验证二维码失败，仅返回密钥与链接", "error", qrErr, "user_id", user.ID)
+	} else {
+		qrSVG = svg
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":          true,
 		"secret":      secret,
-		"otpauth_url": auth.BuildOTPAuthURL(totpIssuer, user.Username, secret),
+		"otpauth_url": otpauthURL,
+		"qr_svg":      qrSVG,
 		"expires_at":  expiresAt,
 	})
 }

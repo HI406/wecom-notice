@@ -89,6 +89,9 @@ func TestV34TOTPLoginRecoveryAndReset(t *testing.T) {
 	if secret == "" || !strings.HasPrefix(fmt.Sprint(setup["otpauth_url"]), "otpauth://totp/") {
 		t.Fatalf("setup 返回内容异常: %+v", setup)
 	}
+	if qrSVG := fmt.Sprint(setup["qr_svg"]); !strings.HasPrefix(qrSVG, `<svg `) || !strings.Contains(qrSVG, `viewBox="0 0 `) {
+		t.Fatalf("setup 应返回内联 SVG 二维码: %s", qrSVG)
+	}
 	resp, data = e.do("POST", "/api/admin/totp/enable", map[string]any{"code": currentTOTPCode(t, secret, 0)}, true, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("启用 TOTP 失败: %d %s", resp.StatusCode, string(data))

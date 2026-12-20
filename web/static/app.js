@@ -3502,11 +3502,17 @@
         try {
           var res = await api('/api/admin/totp/setup', { method: 'POST', body: {} });
           var box = document.getElementById('totp-setup-box');
-          box.innerHTML = '<div class="callout">' + icon('info', 17) + '<div>请在身份验证器中手动输入下面的密钥（或复制 otpauth 链接导入），然后输入身份验证器显示的 6 位动态码完成开启。密钥 10 分钟内有效。</div></div>' +
+          box.innerHTML = '<div class="callout">' + icon('info', 17) + '<div>请用手机身份验证器（Google Authenticator、Microsoft Authenticator 等）扫描下方二维码，或手动输入密钥添加账号；然后输入验证器显示的 6 位动态码完成开启。密钥 10 分钟内有效。</div></div>' +
+            '<div class="totp-setup-grid">' +
+            (res.qr_svg
+              ? '<div class="totp-qr" role="group" aria-label="两步验证二维码">' + res.qr_svg + '</div>'
+              : '<div class="totp-qr totp-qr-empty">二维码生成失败，请使用右侧密钥手动添加</div>') +
+            '<div class="totp-setup-detail">' +
             '<div class="secret-box"><div class="secret-label"><span>两步验证密钥（仅本次设置显示）</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(res.secret) + '">' + icon('copy', 13) + '复制密钥</button></div><div class="secret-value">' + esc(res.secret) + '</div></div>' +
             '<div class="copy-row mt-8"><input class="input mono" readonly value="' + esc(res.otpauth_url) + '"><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(res.otpauth_url) + '">复制 otpauth 链接</button></div>' +
             '<div class="field mt-12" style="max-width:320px"><label for="totp-enable-code">输入身份验证器当前 6 位动态码</label><input class="input" id="totp-enable-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位数字"></div>' +
-            '<button class="btn btn-primary" type="button" id="totp-enable-btn">确认开启两步验证</button>';
+            '<button class="btn btn-primary" type="button" id="totp-enable-btn">确认开启两步验证</button>' +
+            '</div></div>';
           box.querySelectorAll('[data-copy]').forEach(function (b) { b.addEventListener('click', function () { copyText(b.getAttribute('data-copy')); }); });
           document.getElementById('totp-enable-btn').addEventListener('click', async function () {
             var code = document.getElementById('totp-enable-code').value.trim();
