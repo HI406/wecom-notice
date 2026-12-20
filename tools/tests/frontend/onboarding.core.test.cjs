@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const C = require('../static/onboarding.core.js');
+const C = require('../../../web/static/onboarding.core.js');
 
 test('配置名称：去首尾空白、中文按字符计数、空值与超长不通过', () => {
   assert.deepEqual(C.validateDisplayName('  内部通知  '), { ok: true, value: '内部通知', message: '' });
@@ -45,13 +45,13 @@ test('建档请求只包含必要字段：数字 AgentId、自动路径、使用
 });
 
 test('添加机器人并入同一个配置向导：按钮进入建档，保存后交接到现有验证步骤，高级编辑仍保留', () => {
-  const root=path.resolve(__dirname,'../..');
+  const root=path.resolve(__dirname,'../../..');
   const app=fs.readFileSync(path.join(root,'web/static/app.js'),'utf8');
   assert.ok(app.includes("document.getElementById('bots-add').addEventListener('click', function () { navigate('/setup-wizard?new=1'); });"));
   assert.ok(app.includes("if (!bot) { navigate('/setup-wizard?new=1'); return; }"));
   assert.ok(app.includes("if (queryParam('new') === '1')"));
   assert.ok(app.includes('sessionStorage.setItem(\'wn_wizard_step_bot_\' + id, \'3\')'));
   assert.ok(app.includes("navigate('/setup-wizard?bot=' + encodeURIComponent(String(id)))"));
-  const builder=fs.readFileSync(path.join(root,'scripts/build_frontend.py'),'utf8'); assert.ok(builder.includes('onboarding.core.js'));
+  const builder=fs.readFileSync(path.join(root,'tools/ops/build_frontend.py'),'utf8'); assert.ok(builder.includes('onboarding.core.js'));
   assert.ok(app.includes('只用于在本平台区分不同应用，不一定等于手机微信里显示的会话名'));
 });

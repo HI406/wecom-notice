@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const C = require('../static/integrations.core.js');
+const C = require('../../../web/static/integrations.core.js');
 
 test('文本校验：空白、普通中文、UTF-8 字节上限及原文保留', () => {
   assert.equal(C.validateMessage(' \n ').ok, false);
@@ -65,7 +65,7 @@ test('Webhook 地址输入验证与测试结果分类不把失败当成功', () 
 });
 test('只读拉取结果解析安全处理空对象与多页游标', () => { assert.deepEqual(C.extractPullCursor(null),{messages:[],nextAfterId:0,hasMore:false}); assert.deepEqual(C.extractPullCursor({messages:[{id:8}],next_after_id:8,has_more:true}),{messages:[{id:8}],nextAfterId:8,hasMore:true}); });
 test('发布资产与模板一致：内容哈希、无重复版本、无旧模板和幽灵接口', () => {
-  const root=path.resolve(__dirname,'../..'); const staticDir=path.join(root,'web/static'); const templates=path.join(root,'web/templates');
+  const root=path.resolve(__dirname,'../../..'); const staticDir=path.join(root,'web/static'); const templates=path.join(root,'web/templates');
   const assets=fs.readdirSync(staticDir); assert.equal(assets.filter(n=>/^app\.(js|css)$/.test(n)).length,2);
   const html=fs.readFileSync(path.join(templates,'app.html'),'utf8'); assert.equal((html.match(/\/assets\/app\.[0-9a-f]{10}\.css/g)||[]).length,1); assert.equal((html.match(/\/assets\/app\.[0-9a-f]{10}\.js/g)||[]).length,1);
   const jsRef=html.match(/src="\/assets\/(app\.[0-9a-f]{10}\.js)"/)[1]; const cssRef=html.match(/href="\/assets\/(app\.[0-9a-f]{10}\.css)"/)[1];
@@ -91,7 +91,7 @@ test('发布资产与模板一致：内容哈希、无重复版本、无旧模�
 });
 
 test('手机端引导不把内部配置名冒充为微信实际会话名，拉取命令使用当前站点', () => {
-  const root=path.resolve(__dirname,'../..'); const ui=fs.readFileSync(path.join(root,'web/static/integrations.js'),'utf8');
+  const root=path.resolve(__dirname,'../../..'); const ui=fs.readFileSync(path.join(root,'web/static/integrations.js'),'utf8');
   for (const text of ['这里列的是消息中转站里的配置名称，不一定等于手机微信显示的会话名','配置名\' + esc(botConfigLabel(bot)) + \'只用于在本平台区分应用','打开你刚才实际收到测试通知的那个个人微信会话']) assert.ok(ui.includes(text),text);
   for (const wrong of ['手机微信的「\' + esc(botName(bot)) + \'」会话','手机微信「\' + botName(currentRecvBot()) + \'」发送消息','微信的「\' + esc(botName(bot)) + \'」会话']) assert.equal(ui.includes(wrong),false,wrong);
   assert.ok(ui.includes("new URL('/api/v1/messages?after_id=' + encodeURIComponent(p.baseline || 0) + '&limit=50&direction=in', root.location.href).href"));

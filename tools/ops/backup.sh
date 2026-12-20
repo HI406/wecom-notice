@@ -7,9 +7,9 @@
 set -euo pipefail
 umask 077
 
-# 定位项目根目录（脚本位于 scripts/ 下）。
+# 定位项目根目录（脚本位于 tools/ops/ 下）。
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+PROJECT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 BACKUP_DIR="${BACKUP_DIR:-${HOME:-/root}/backups/wecom-notice}"
 KEEP_DAYS="${KEEP_DAYS:-14}"
 SERVICE_NAME="wecom-notice"
