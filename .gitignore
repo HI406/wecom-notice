@@ -1,0 +1,26 @@
+# 敏感配置与运行数据（绝不入库）
+.env
+.env.local
+data/
+.data/
+.testtmp/
+.screenshots/
+.npm-cache/
+
+# 备份包与源码归档
+*.zip
+*.tar.gz
+*.tgz
+
+# 编译产物
+wecom-notice
+wecom-notice.exe
+.runtime-build/
+dist/
+
+# 编辑器与工具生成的本地文件
+.vscode/
+.trae/
+*.swp
+.DS_Store
+Thumbs.db

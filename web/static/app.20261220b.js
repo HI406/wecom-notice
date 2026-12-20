@@ -1,0 +1,2802 @@
+/* 消息中转站管理后台前端逻辑（原生 JS，无构建步骤）。 */
+(function () {
+  'use strict';
+
+  var appEl = document.getElementById('app');
+  var toastsEl = document.getElementById('toasts');
+  var state = {
+    user: null,
+    cleanup: [],
+    wizard: { botId: null, step: null, status: null, secret: null, webhookSecret: null, readToken: null },
+    integrations: { botId: null, sendkey: null, extraSendKey: null, webhookSecret: null, lastToken: null },
+    messages: { direction: '', q: '', from: '', to: '', botId: '', page: 1, size: 20, items: [], total: 0 },
+    sendBotId: null,
+    autoReply: { botId: null, testText: '' },
+    modal: null
+  };
+
+  /* ---------------- 工具函数 ---------------- */
+
+  function esc(v) {
+    return String(v === undefined || v === null ? '' : v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function fmtTime(iso) {
+    if (!iso) return '—';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    return d.toLocaleString('zh-CN', { hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
+  function fmtShort(iso) {
+    if (!iso) return '—';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    return d.toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+
+  /* 读取当前 URL 查询参数（如 ?bot=2）。 */
+  function queryParam(name) {
+    try {
+      return new URLSearchParams(location.search).get(name) || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  /* 生成机器人相关接口路径：有 botId 时走 /api/admin/bots/{id}{suffix}，否则回退 v1 默认机器人路径。 */
+  function botPath(botId, suffix) {
+    if (botId) return '/api/admin/bots/' + botId + (suffix || '');
+    return '/api/admin/bot' + (suffix || '');
+  }
+
+  /* 生成 webhook 配置接口路径：v1 与多机器人路径前缀不同。 */
+  function webhookPath(botId, suffix) {
+    if (botId) return '/api/admin/bots/' + botId + '/webhook' + (suffix || '');
+    return '/api/admin/webhook' + (suffix || '');
+  }
+
+  /* 当前向导对应的机器人 ID：优先 URL ?bot=，其次用状态响应里的机器人自身 ID 来拼接口路径。 */
+  function wizardBotId() {
+    if (state.wizard.botId) return state.wizard.botId;
+    if (state.wizard.status && state.wizard.status.bot) return state.wizard.status.bot.id;
+    return 0;
+  }
+
+  /* 配置向导步骤进度在 sessionStorage 中的键：默认机器人沿用旧键，其他机器人按 ID 隔离。 */
+  function wizardStepKey() {
+    return state.wizard.botId ? 'wn_wizard_step_bot_' + state.wizard.botId : 'wn_wizard_step';
+  }
+
+  var ICONS = {
+    home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/>',
+    wizard: '<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/>',
+    send: '<path d="M21.5 2.5 10.8 13.2"/><path d="M21.5 2.5 14.8 21l-4-7.8-7.8-4z"/>',
+    chat: '<path d="M21 12a8.5 8.5 0 0 1-8.5 8.5H5l-2.5 2v-4.2A8.5 8.5 0 1 1 21 12z"/><path d="M8 11h8M8 14.5h5"/>',
+    plug: '<path d="M9 2v5M15 2v5"/><path d="M6 7h12v4a6 6 0 0 1-12 0z"/><path d="M12 17v5"/>',
+    users: '<circle cx="9" cy="8" r="3.2"/><path d="M2.8 20a6.2 6.2 0 0 1 12.4 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5a5.3 5.3 0 0 1 5 5.5"/>',
+    settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+    logout: '<path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5"/><path d="M15 8l4 4-4 4M19 12H9"/>',
+    copy: '<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+    check: '<path d="M4.5 12.5 9.5 17.5 19.5 6.5"/>',
+    warning: '<path d="M12 3 2.5 20h19z"/><path d="M12 9v5M12 17.2v.3"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.3"/>',
+    arrowRight: '<path d="M4 12h16M14 6l6 6-6 6"/>',
+    arrowLeft: '<path d="M20 12H4M10 6l-6 6 6 6"/>',
+    refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    trash: '<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/><path d="M10 11v5M14 11v5"/>',
+    shield: '<path d="M12 3 4.5 6v6c0 4.5 3.1 7.6 7.5 9 4.4-1.4 7.5-4.5 7.5-9V6z"/><path d="M9 12l2.2 2.2L15.5 10"/>',
+    key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16.5 6.5l3 3M14 9l2 2"/>',
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    close: '<path d="M6 6l12 12M18 6 6 18"/>',
+    eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+    eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 6.1A9.6 9.6 0 0 1 12 6c6 0 9.5 6 9.5 6a16 16 0 0 1-2.4 3.2M6.2 6.7A16.5 16.5 0 0 0 2.5 12S6 18 12 18a9 9 0 0 0 3.5-.7"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.2-3.2"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    inbox: '<path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1.5 3h5L16 13h5"/>',
+    external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/>',
+    lock: '<rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>'
+  };
+
+  function icon(name, size) {
+    var s = size || 18;
+    return '<svg class="icon" width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
+  }
+
+  function toast(msg, type) {
+    var el = document.createElement('div');
+    el.className = 'toast ' + (type || 'ok');
+    el.innerHTML = icon(type === 'err' ? 'warning' : (type === 'warn' ? 'warning' : 'check'), 16) + '<span>' + esc(msg) + '</span>';
+    toastsEl.appendChild(el);
+    setTimeout(function () {
+      el.style.transition = 'opacity .2s ease, transform .2s ease';
+      el.style.opacity = '0';
+      el.style.transform = 'translateY(-4px)';
+      setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
+    }, 3600);
+  }
+
+  async function api(path, options) {
+    var opts = options || {};
+    var headers = Object.assign({ 'X-Requested-With': 'XMLHttpRequest' }, opts.headers || {});
+    var body = opts.body;
+    if (body !== undefined && body !== null && typeof body !== 'string') {
+      headers['Content-Type'] = 'application/json';
+      body = JSON.stringify(body);
+    }
+    var resp;
+    try {
+      resp = await fetch(path, { method: opts.method || 'GET', credentials: 'same-origin', headers: headers, body: body });
+    } catch (e) {
+      throw new Error('网络异常，请检查网络连接后重试');
+    }
+    var data = null;
+    try { data = await resp.json(); } catch (e) { data = null; }
+    if (resp.status === 401) {
+      window.location.href = '/signin';
+      throw new Error('登录已失效，请重新登录');
+    }
+    if (!resp.ok) {
+      var msg = (data && (data.error || data.errmsg)) || ('请求失败（HTTP ' + resp.status + '）');
+      var err = new Error(msg);
+      err.status = resp.status;
+      err.data = data;
+      throw err;
+    }
+    return data || {};
+  }
+
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      toast('已复制到剪贴板', 'ok');
+    } catch (e) {
+      toast('复制失败，请手动选中复制', 'err');
+    }
+  }
+
+  function loadingHTML(text) {
+    return '<div class="loading-block"><span class="spinner"></span>' + esc(text || '正在加载…') + '</div>';
+  }
+
+  function errorHTML(msg) {
+    return '<div class="card"><div class="empty-state"><div class="empty-icon">' + icon('warning', 22) + '</div><h3>加载失败</h3><p>' + esc(msg || '请稍后重试') + '</p></div></div>';
+  }
+
+  function closeModal() {
+    if (state.modal && state.modal.el && state.modal.el.parentNode) {
+      state.modal.el.parentNode.removeChild(state.modal.el);
+    }
+    if (state.modal && state.modal.keyHandler) {
+      document.removeEventListener('keydown', state.modal.keyHandler);
+    }
+    state.modal = null;
+  }
+
+  function openModal(opts) {
+    closeModal();
+    var backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.innerHTML =
+      '<div class="modal ' + (opts.wide ? 'wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="modal-title">' +
+      '<div class="modal-head"><h3 class="modal-title" id="modal-title">' + esc(opts.title) + '</h3>' +
+      '<button class="icon-btn" type="button" data-modal-close aria-label="关闭">' + icon('close', 18) + '</button></div>' +
+      '<div class="modal-body">' + (opts.bodyHtml || '') + '</div>' +
+      (opts.footerHtml ? '<div class="modal-actions">' + opts.footerHtml + '</div>' : '') +
+      '</div>';
+    document.body.appendChild(backdrop);
+    var keyHandler = function (e) {
+      if (e.key === 'Escape') {
+        var onClose = opts.onClose;
+        closeModal();
+        if (onClose) onClose();
+      }
+    };
+    document.addEventListener('keydown', keyHandler);
+    state.modal = { el: backdrop, keyHandler: keyHandler, onClose: opts.onClose };
+    backdrop.addEventListener('click', function (e) {
+      if (e.target === backdrop || (e.target.closest && e.target.closest('[data-modal-close]'))) {
+        var onClose = opts.onClose;
+        closeModal();
+        if (onClose) onClose();
+      }
+    });
+    var focusable = backdrop.querySelector('input, button, select, textarea');
+    if (focusable) {
+      setTimeout(function () { focusable.focus(); }, 30);
+    }
+    return backdrop;
+  }
+
+  function confirmDialog(opts) {
+    return new Promise(function (resolve) {
+      var settled = false;
+      function finish(v) {
+        if (settled) return;
+        settled = true;
+        closeModal();
+        resolve(v);
+      }
+      openModal({
+        title: opts.title,
+        bodyHtml: '<p class="pre-wrap">' + esc(opts.message) + '</p>',
+        footerHtml: '<button class="btn btn-ghost" type="button" data-modal-close>取消</button>' +
+          '<button class="btn ' + (opts.danger ? 'btn-danger' : 'btn-primary') + '" type="button" id="modal-confirm-btn">' + esc(opts.confirmText || '确认') + '</button>',
+        onClose: function () { finish(false); }
+      });
+      document.getElementById('modal-confirm-btn').addEventListener('click', function (event) {
+        event.stopPropagation();
+        finish(true);
+      });
+    });
+  }
+
+  function registerCleanup(fn) {
+    state.cleanup.push(fn);
+  }
+
+  function runCleanup() {
+    state.cleanup.forEach(function (fn) {
+      try { fn(); } catch (e) { /* ignore */ }
+    });
+    state.cleanup = [];
+  }
+
+  function navigate(path) {
+    if (location.pathname === path) {
+      renderRoute();
+      return;
+    }
+    history.pushState({}, '', path);
+    renderRoute();
+  }
+
+  /* ---------------- 布局与路由 ---------------- */
+
+  var NAV = [
+    { path: '/', label: '概览', icon: 'home', adminOnly: false },
+    { path: '/bots', label: '机器人', icon: 'chat', adminOnly: true },
+    { path: '/setup-wizard', label: '配置向导', icon: 'wizard', adminOnly: true },
+    { path: '/send', label: '发送消息', icon: 'send', adminOnly: false },
+    { path: '/messages', label: '消息记录', icon: 'inbox', adminOnly: false },
+    { path: '/auto-reply', label: '自动回复', icon: 'wizard', adminOnly: true },
+    { path: '/integrations', label: '接入后端', icon: 'plug', adminOnly: true },
+    { path: '/users', label: '用户管理', icon: 'users', adminOnly: true },
+    { path: '/settings', label: '系统设置', icon: 'settings', adminOnly: true }
+  ];
+
+  var PAGE_META = {
+    '/': { title: '概览' },
+    '/bots': { title: '机器人' },
+    '/setup-wizard': { title: '配置向导' },
+    '/send': { title: '发送消息' },
+    '/messages': { title: '消息记录' },
+    '/auto-reply': { title: '自动回复' },
+    '/integrations': { title: '接入后端' },
+    '/users': { title: '用户管理' },
+    '/settings': { title: '系统设置' }
+  };
+
+  function renderLayout() {
+    var isAdmin = state.user.role === 'admin';
+    var navHTML = NAV.filter(function (n) { return !n.adminOnly || isAdmin; }).map(function (n) {
+      return '<a class="nav-item" data-nav="' + n.path + '" href="' + n.path + '" data-link>' + icon(n.icon) + '<span>' + n.label + '</span></a>';
+    }).join('');
+    appEl.innerHTML =
+      '<div class="layout">' +
+      '<aside class="sidebar" id="sidebar">' +
+      '<div class="sidebar-brand"><span class="brand-mark">' + icon('chat', 18) + '</span><div><div class="brand-name">消息中转站</div><div class="brand-sub">WECOM BRIDGE</div></div></div>' +
+      '<nav class="nav" aria-label="主导航">' + navHTML + '</nav>' +
+      '<div class="sidebar-foot"><div class="user-chip"><span class="avatar">' + esc((state.user.username || '?').slice(0, 1).toUpperCase()) + '</span>' +
+      '<div class="user-meta"><div class="user-name">' + esc(state.user.username) + '</div><div class="user-role">' + (isAdmin ? '管理员' : '成员') + '</div></div>' +
+      '<button class="icon-btn" id="logout-btn" type="button" title="退出登录" aria-label="退出登录">' + icon('logout', 18) + '</button></div></div>' +
+      '</aside>' +
+      '<div class="sidebar-backdrop" id="sidebar-backdrop"></div>' +
+      '<div class="main">' +
+      '<header class="topbar"><div class="topbar-left">' +
+      '<button class="icon-btn mobile-menu-btn" id="sidebar-toggle" type="button" aria-label="打开菜单">' + icon('menu', 20) + '</button>' +
+      '<h2 class="page-title" id="topbar-title">消息中转站</h2></div>' +
+      '<div class="topbar-actions">' +
+      '<a class="btn btn-ghost btn-sm" href="/send" data-link>' + icon('send', 15) + '<span class="btn-text">发送消息</span></a>' +
+      '</div></header>' +
+      '<main class="content" id="view"></main>' +
+      '</div></div>';
+
+    document.getElementById('logout-btn').addEventListener('click', async function () {
+      try { await api('/logout', { method: 'POST' }); } catch (e) { /* ignore */ }
+      window.location.href = '/signin';
+    });
+    var sidebar = document.getElementById('sidebar');
+    var backdrop = document.getElementById('sidebar-backdrop');
+    function closeSidebar() {
+      sidebar.classList.remove('open');
+      backdrop.classList.remove('show');
+    }
+    document.getElementById('sidebar-toggle').addEventListener('click', function () {
+      sidebar.classList.add('open');
+      backdrop.classList.add('show');
+    });
+    backdrop.addEventListener('click', closeSidebar);
+    window.__closeSidebar = closeSidebar;
+  }
+
+  function setActiveNav(path) {
+    document.querySelectorAll('.nav-item').forEach(function (el) {
+      el.classList.toggle('active', el.getAttribute('data-nav') === path);
+    });
+    var meta = PAGE_META[path] || PAGE_META['/'];
+    document.getElementById('topbar-title').textContent = meta.title;
+    document.title = meta.title + ' · 消息中转站';
+  }
+
+  function noPermissionHTML() {
+    viewEl().innerHTML = '<div class="card no-perm"><div class="empty-icon">' + icon('lock', 22) + '</div><h3>没有权限访问这个页面</h3><p class="muted">这个页面只对管理员开放，需要的话请让管理员帮你调整账号角色。</p><div class="mt-16"><a class="btn btn-ghost" href="/" data-link>回到概览</a></div></div>';
+  }
+
+  function viewEl() {
+    return document.getElementById('view');
+  }
+
+  async function renderRoute() {
+    runCleanup();
+    closeModal();
+    if (window.__closeSidebar) window.__closeSidebar();
+    var path = location.pathname;
+    var known = NAV.some(function (n) { return n.path === path; });
+    if (!known) {
+      history.replaceState({}, '', '/');
+      path = '/';
+    }
+    setActiveNav(path);
+    var nav = NAV.find(function (n) { return n.path === path; });
+    if (nav && nav.adminOnly && state.user.role !== 'admin') {
+      noPermissionHTML();
+      return;
+    }
+    if (path === '/') return renderDashboard();
+    if (path === '/bots') return renderBotsPage();
+    if (path === '/setup-wizard') return renderWizardPage();
+    if (path === '/send') return renderSendPage();
+    if (path === '/messages') return renderMessagesPage();
+    if (path === '/auto-reply') return renderAutoReplyPage();
+    if (path === '/integrations') return renderIntegrationsPage();
+    if (path === '/users') return renderUsersPage();
+    if (path === '/settings') return renderSettingsPage();
+  }
+
+  /* ---------------- 通用消息行 ---------------- */
+
+  function directionBadge(dir) {
+    if (dir === 'in') return '<span class="badge accent"><span class="dot"></span>收到</span>';
+    return '<span class="badge"><span class="dot"></span>发出</span>';
+  }
+
+  function deliveryBadge(m) {
+    if (m.direction === 'out') {
+      if (m.status === 'failed') return '<span class="badge err" title="' + esc(m.error || '') + '">发送失败</span>';
+      return '<span class="badge ok">已发送</span>';
+    }
+    var st = m.delivery_status || '';
+    if (st === 'success') return '<span class="badge ok">已转发</span>';
+    if (st === 'failed') return '<span class="badge err" title="' + esc(m.delivery_error || '') + '">转发失败</span>';
+    if (st === 'pending') return '<span class="badge warn">转发中</span>';
+    if (m.msg_type === 'event') return '<span class="badge">事件记录</span>';
+    return '<span class="badge">未转发</span>';
+  }
+
+  function messageRowHTML(m, compact) {
+    var content = m.content || (m.media_id ? '[媒体文件]' : '') || (m.error ? '（无内容）' : '');
+    if (m.msg_type === 'image' && !m.content) content = '[图片] media_id: ' + m.media_id;
+    var contentCell;
+    if (m.msg_type === 'image' && m.has_media) {
+      contentCell = '<div class="media-cell"><img src="/api/admin/messages/' + m.id + '/media" alt="图片" loading="lazy"><span class="small muted">[图片]' + (m.error ? ' · ' + esc(m.error) : '') + '</span></div>';
+    } else {
+      contentCell = '<div class="cell-ellipsis" title="' + esc(content) + '">' + esc(content || '—') + '</div>';
+    }
+    var cells =
+      '<td class="td-muted td-nowrap">' + esc(fmtShort(m.created_at)) + '</td>' +
+      '<td>' + directionBadge(m.direction) + '</td>' +
+      '<td class="td-nowrap"><span class="badge">' + esc(m.msg_type || '—') + '</span></td>' +
+      '<td class="td-nowrap">' + esc(m.bot_name || m.bot_route || '—') + '</td>' +
+      '<td class="td-nowrap">' + esc(m.sender || '—') + '</td>' +
+      '<td>' + contentCell + '</td>' +
+      '<td>' + deliveryBadge(m) + '</td>';
+    return '<tr class="clickable" data-msg-id="' + m.id + '">' + cells + '</tr>';
+  }
+
+  function bindMessageRows(container, messages) {
+    var map = {};
+    messages.forEach(function (m) { map[String(m.id)] = m; });
+    container.querySelectorAll('tr[data-msg-id]').forEach(function (tr) {
+      tr.addEventListener('click', function () {
+        var m = map[tr.getAttribute('data-msg-id')];
+        if (m) showMessageDetail(m);
+      });
+    });
+  }
+
+  function showMessageDetail(m) {
+    var content = m.content || '';
+    if (m.msg_type === 'image' && !content && m.media_id) content = '[图片] media_id: ' + m.media_id;
+    var rows = [
+      ['编号', '#' + m.id],
+      ['方向', m.direction === 'in' ? '收到（来自微信/企业微信）' : '发出（推送到微信）'],
+      ['时间', fmtTime(m.created_at)],
+      ['机器人', (m.bot_name || '—') + (m.bot_route ? '（/' + m.bot_route + '）' : '')],
+      ['类型', m.msg_type || '—'],
+      ['对方', m.sender || '—'],
+      ['来源', m.source || '—'],
+      ['状态', m.status || '—']
+    ];
+    if (m.error) rows.push(['错误', m.error]);
+    if (m.media_id) rows.push(['媒体 ID', m.media_id]);
+    if (m.msg_type === 'textcard' && m.extra) {
+      try {
+        var cardExtra = JSON.parse(m.extra);
+        if (cardExtra.description) rows.push(['卡片描述', cardExtra.description]);
+        if (cardExtra.url) rows.push(['跳转链接', cardExtra.url]);
+      } catch (e) {}
+    }
+    if (m.direction === 'in') {
+      var dtext = m.delivery_status === 'success' ? '已转发' : m.delivery_status === 'failed' ? '转发失败' : m.delivery_status === 'pending' ? '转发中' : '未配置或未转发';
+      rows.push(['转发状态', dtext + (m.delivery_attempts ? '（共尝试 ' + m.delivery_attempts + ' 次）' : '')]);
+      if (m.delivery_error) rows.push(['转发错误', m.delivery_error]);
+    }
+    var previewHTML = '';
+    if (m.msg_type === 'image' && m.has_media) {
+      previewHTML = '<div class="mt-16"><div class="field-label" style="margin-bottom:6px">图片预览</div>' +
+        '<div class="media-preview"><img src="/api/admin/messages/' + m.id + '/media" alt="图片预览"></div></div>';
+    }
+    var html = '<div class="detail-grid">' + rows.map(function (r) {
+      return '<div class="detail-label">' + esc(r[0]) + '</div><div class="detail-value">' + esc(r[1]) + '</div>';
+    }).join('') + '</div>' + previewHTML +
+      '<div class="mt-16"><div class="field-label mb-0" style="margin-bottom:6px">消息内容</div>' +
+      '<div class="secret-box" style="margin:0"><div class="secret-value pre-wrap" style="font-family:var(--font);font-size:13px">' + esc(content || '（空）') + '</div></div></div>' +
+      (m.extra ? '<div class="mt-12"><div class="field-label" style="margin-bottom:6px">附加信息</div><div class="secret-box" style="margin:0"><div class="secret-value pre-wrap">' + esc(m.extra) + '</div></div></div>' : '');
+    var footer = '<button class="btn btn-ghost" type="button" data-modal-close>关闭</button>';
+    if (state.user.role === 'admin' && m.direction === 'in' && m.delivery_id && m.delivery_status === 'failed') {
+      footer += '<button class="btn btn-primary" type="button" id="detail-retry-btn">重新转发</button>';
+    }
+    openModal({ title: '消息详情', bodyHtml: html, footerHtml: footer, wide: true });
+    var retryBtn = document.getElementById('detail-retry-btn');
+    if (retryBtn) {
+      retryBtn.addEventListener('click', async function () {
+        retryBtn.disabled = true;
+        retryBtn.textContent = '正在重新转发…';
+        try {
+          await api('/api/admin/deliveries/' + m.delivery_id + '/retry', { method: 'POST' });
+          toast('已发起重新转发', 'ok');
+          closeModal();
+          runCleanup();
+          renderRoute();
+        } catch (e) {
+          toast(e.message, 'err');
+          retryBtn.disabled = false;
+          retryBtn.textContent = '重新转发';
+        }
+      });
+    }
+  }
+
+  /* ---------------- 概览页 ---------------- */
+
+  function greeting() {
+    var h = new Date().getHours();
+    if (h < 6) return '夜深了';
+    if (h < 12) return '上午好';
+    if (h < 18) return '下午好';
+    return '晚上好';
+  }
+
+  async function renderDashboard() {
+    var view = viewEl();
+    view.innerHTML = loadingHTML();
+    var data;
+    try {
+      data = await api('/api/admin/dashboard');
+    } catch (e) {
+      view.innerHTML = errorHTML(e.message);
+      return;
+    }
+    var isAdmin = state.user.role === 'admin';
+    var bot = data.bot;
+    var incomplete = isAdmin && (!bot.configured || !data.callback_verified_at);
+    var statusRows =
+      '<div class="status-row"><div class="status-row-left">' + icon('plug') + '<div><div class="status-name">企业微信应用凭据</div><div class="status-desc">' + (data.token_verified_at ? '已验证通过 · ' + esc(fmtTime(data.token_verified_at)) : '填写企业 ID、AgentId 和 Secret 后点「验证」') + '</div></div></div>' +
+      (bot.configured ? '<span class="badge ok">已填写</span>' : '<span class="badge warn">未配置</span>') + '</div>' +
+      '<div class="status-row"><div class="status-row-left">' + icon('chat') + '<div><div class="status-name">微信回复回调</div><div class="status-desc">' + (data.callback_verified_at ? '企业微信已验证通过 · ' + esc(fmtTime(data.callback_verified_at)) : '在向导第 5 步把回调地址接到企业微信') + '</div></div></div>' +
+      (data.callback_verified_at ? '<span class="badge ok">已接上</span>' : '<span class="badge warn">未接上</span>') + '</div>' +
+      '<div class="status-row"><div class="status-row-left">' + icon('send') + '<div><div class="status-name">转发到你的后端</div><div class="status-desc">' + (data.webhook_configured ? '已配置实时转发地址与签名密钥' : '可选：收到消息后实时 POST 给你的后端') + '</div></div></div>' +
+      (data.webhook_configured ? '<span class="badge ok">已配置</span>' : '<span class="badge">未配置</span>') + '</div>' +
+      '<div class="status-row"><div class="status-row-left">' + icon('key') + '<div><div class="status-name">拉取消息 API</div><div class="status-desc">' + (data.read_token_count > 0 ? '已生成 ' + data.read_token_count + ' 个读取 Token' : '可选：让你的后端按游标拉取消息') + '</div></div></div>' +
+      (data.read_token_count > 0 ? '<span class="badge ok">已生成</span>' : '<span class="badge">未生成</span>') + '</div>';
+
+    var recentHTML = '';
+    if (!data.recent_messages || data.recent_messages.length === 0) {
+      recentHTML = '<div class="empty-state"><div class="empty-icon">' + icon('inbox', 22) + '</div><h3>还没有消息</h3><p>推送一条消息，或者在微信里给应用回一句话试试。</p></div>';
+    } else {
+      recentHTML = '<div class="table-wrap"><table><thead><tr><th>时间</th><th>方向</th><th>类型</th><th>机器人</th><th>对方</th><th>内容</th><th>状态</th></tr></thead><tbody>' +
+        data.recent_messages.map(function (m) { return messageRowHTML(m); }).join('') + '</tbody></table></div>';
+    }
+
+    view.innerHTML =
+      '<div class="page-head"><div><h1>' + greeting() + '，' + esc(state.user.username) + '</h1><p>消息中转站正在运行。下面是你的推送与回复链路状态。</p></div>' +
+      '<div class="flex gap-8 wrap">' + (isAdmin ? '<button class="btn btn-ghost" type="button" id="dash-diagnostics">' + icon('shield', 16) + '一键诊断</button>' : '') +
+      (isAdmin ? '<a class="btn btn-ghost" href="/setup-wizard" data-link>' + icon('wizard', 16) + '配置向导</a>' : '') +
+      '<a class="btn btn-primary" href="/send" data-link>' + icon('send', 16) + '发送消息</a></div></div>' +
+      (incomplete ? '<div class="callout warn mb-16">' + icon('info', 18) + '<div><strong>还有配置没完成。</strong> 跟着配置向导一步一步填，大概几分钟就能把「推送 → 微信回复 → 后端读取」整条链路接通。<div class="mt-8"><a class="btn btn-soft btn-sm" href="/setup-wizard" data-link>继续配置向导 ' + icon('arrowRight', 14) + '</a></div></div></div>' : '') +
+      '<div class="grid grid-4">' +
+      '<div class="stat-card"><div class="stat-label">' + icon('inbox', 15) + '今日收到</div><div class="stat-value">' + data.today.in + '</div><div class="stat-meta">来自微信 / 企业微信的回复</div></div>' +
+      '<div class="stat-card"><div class="stat-label">' + icon('send', 15) + '今日发出</div><div class="stat-value">' + data.today.out + '</div><div class="stat-meta">通过机器人推送到微信</div></div>' +
+      '<div class="stat-card ' + (data.failed_deliveries > 0 ? 'err' : '') + '"><div class="stat-label">' + icon('warning', 15) + '今日转发失败</div><div class="stat-value">' + data.failed_deliveries + '</div><div class="stat-meta">' + (data.failed_deliveries > 0 ? '可在「接入后端」里重试' : '实时转发没有失败记录') + '</div></div>' +
+      '<div class="stat-card"><div class="stat-label">' + icon('chat', 15) + '累计消息</div><div class="stat-value">' + (data.total.in + data.total.out) + '</div><div class="stat-meta">收到 ' + data.total.in + ' · 发出 ' + data.total.out + '</div></div>' +
+      '</div>' +
+      '<div class="card mt-16"><div class="card-head"><div><h3 class="card-title">接入状态</h3><p class="card-sub">绿色表示已经就绪；黄色表示还需要处理。</p></div>' +
+      (isAdmin ? '<a class="btn btn-ghost btn-sm" href="/setup-wizard" data-link>打开配置向导</a>' : '') + '</div>' +
+      '<div class="status-list">' + statusRows + '</div></div>' +
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">最近消息</h3><p class="card-sub">点击任意一行查看完整内容和转发结果。</p></div>' +
+      '<a class="btn btn-ghost btn-sm" href="/messages" data-link>查看全部 ' + icon('arrowRight', 14) + '</a></div>' + recentHTML + '</div>';
+
+    var table = view.querySelector('table');
+    if (table) bindMessageRows(view, data.recent_messages);
+    var diagBtn = document.getElementById('dash-diagnostics');
+    if (diagBtn) diagBtn.addEventListener('click', openDiagnosticsModal);
+  }
+
+  /* 打开一键诊断弹窗：调用 /api/admin/diagnostics 并渲染逐项检查结果。 */
+  async function openDiagnosticsModal() {
+    var backdrop = openModal({
+      title: '一键诊断',
+      wide: true,
+      bodyHtml: loadingHTML(),
+      footerHtml: '<button class="btn btn-ghost" type="button" data-modal-close>关闭</button><button class="btn btn-primary" type="button" id="diag-refresh">' + icon('refresh', 15) + '重新检查</button>'
+    });
+    var body = backdrop.querySelector('.modal-body');
+    var refreshBtn = backdrop.querySelector('#diag-refresh');
+    async function loadDiagnostics() {
+      if (refreshBtn) { refreshBtn.disabled = true; }
+      body.innerHTML = loadingHTML();
+      try {
+        var data = await api('/api/admin/diagnostics');
+        var summary = data.summary || { ok: 0, warn: 0, error: 0 };
+        var checks = data.checks || [];
+        var top = '';
+        if (summary.error > 0) {
+          top = '<div class="callout err mb-12">' + icon('warning', 17) + '<div><strong>发现 ' + summary.error + ' 项异常</strong>，请优先按下面提示处理。</div></div>';
+        } else if (summary.warn > 0) {
+          top = '<div class="callout warn mb-12">' + icon('info', 17) + '<div>基础功能正常，有 ' + summary.warn + ' 项提醒可以按需完善。</div></div>';
+        } else {
+          top = '<div class="callout ok mb-12">' + icon('check', 17) + '<div><strong>全部检查通过</strong>，当前配置与运行环境没有发现问题。</div></div>';
+        }
+        var rows = checks.map(function (c) {
+          var badge = c.status === 'ok' ? '<span class="badge ok">正常</span>' : c.status === 'warn' ? '<span class="badge warn">提醒</span>' : '<span class="badge err">异常</span>';
+          return '<div class="status-row"><div class="status-row-left">' + icon(c.status === 'ok' ? 'check' : 'warning', 18) +
+            '<div><div class="status-name">' + esc(c.title || '') + '</div><div class="status-desc">' + esc(c.message || '') + '</div></div></div>' + badge + '</div>';
+        }).join('');
+        body.innerHTML = top +
+          '<div class="small muted mb-12">检查时间：' + esc(fmtTime(data.checked_at)) + ' · 正常 ' + summary.ok + ' 项 · 提醒 ' + summary.warn + ' 项 · 异常 ' + summary.error + ' 项</div>' +
+          '<div class="status-list">' + rows + '</div>';
+      } catch (e) {
+        body.innerHTML = errorHTML(e.message);
+      } finally {
+        if (refreshBtn) { refreshBtn.disabled = false; }
+      }
+    }
+    if (refreshBtn) refreshBtn.addEventListener('click', loadDiagnostics);
+    await loadDiagnostics();
+  }
+
+  /* ---------------- 配置向导 ---------------- */
+
+  var WIZARD_STEPS = [
+    { n: 1, title: '准备检查' },
+    { n: 2, title: '企业 ID' },
+    { n: 3, title: '自建应用' },
+    { n: 4, title: '可信 IP 与测试' },
+    { n: 5, title: '接消息回调' },
+    { n: 6, title: '微信回复测试' },
+    { n: 7, title: '接入后端' }
+  ];
+
+  function wizardStepDone(n, s) {
+    if (n === 1) return true;
+    if (n === 2) return !!(s.bot && s.bot.corpid);
+    if (n === 3) return !!(s.bot && s.bot.has_secret && s.bot.agentid > 0 && s.token_verified_at);
+    if (n === 4) return !!s.test_sent_at;
+    if (n === 5) return !!s.callback_verified_at;
+    if (n === 6) return s.inbound_count > 0;
+    if (n === 7) return !!(s.webhook && s.webhook.has_secret);
+    return false;
+  }
+
+  function wizardDeriveStep(s) {
+    var stored = Number(sessionStorage.getItem(wizardStepKey()) || 0);
+    if (stored >= 1 && stored <= 7) return stored;
+    if (!s.bot.corpid) return 1;
+    if (!s.bot.has_secret || !s.bot.agentid) return 3;
+    if (!s.token_verified_at) return 3;
+    if (!s.callback_verified_at) return 5;
+    if (s.inbound_count === 0) return 6;
+    if (!s.webhook.has_secret) return 7;
+    return 1;
+  }
+
+  async function fetchGuideStatus() {
+    var url = '/api/admin/guide/status';
+    if (state.wizard.botId) url += '?bot_id=' + encodeURIComponent(String(state.wizard.botId));
+    var s = await api(url);
+    state.wizard.status = s;
+    return s;
+  }
+
+  async function renderWizardPage() {
+    var view = viewEl();
+    var qBot = parseInt(queryParam('bot') || '0', 10) || null;
+    if (state.wizard.botId !== qBot) {
+      state.wizard.botId = qBot;
+      state.wizard.step = null;
+      state.wizard.secret = null;
+      state.wizard.webhookSecret = null;
+      state.wizard.readToken = null;
+    }
+    view.innerHTML = loadingHTML();
+    var s;
+    try {
+      s = await fetchGuideStatus();
+    } catch (e) {
+      view.innerHTML = errorHTML(e.message);
+      return;
+    }
+    if (!state.wizard.step) {
+      state.wizard.step = wizardDeriveStep(s);
+    }
+    renderWizardStep();
+  }
+
+  function renderWizardStep() {
+    var view = viewEl();
+    var s = state.wizard.status;
+    var step = state.wizard.step;
+    var stepMeta = WIZARD_STEPS[step - 1];
+    var chips = WIZARD_STEPS.map(function (st) {
+      var cls = 'step-chip' + (st.n === step ? ' current' : '') + (wizardStepDone(st.n, s) ? ' done' : '');
+      var num = wizardStepDone(st.n, s) && st.n !== step ? icon('check', 12) : String(st.n);
+      return '<button type="button" class="' + cls + '" data-step="' + st.n + '"><span class="step-num">' + num + '</span>' + esc(st.title) + '</button>';
+    }).join('');
+
+    var body = wizardStepBody(step, s);
+    var botLabel = s.bot && s.bot.name ? '<span class="badge accent" style="margin-left:8px">' + esc(s.bot.name) + '</span>' : '';
+    view.innerHTML =
+      '<div class="wizard-wrap">' +
+      '<div class="wizard-top"><div><div class="step-eyebrow">配置向导 · 第 ' + step + ' / 7 步' + botLabel + '</div><h1 style="margin:0;font-size:24px;letter-spacing:-.3px">' + esc(stepMeta.title) + '</h1></div>' +
+      (state.wizard.botId ? '<a class="btn btn-ghost btn-sm" href="/bots" data-link>返回机器人列表</a>' : '<a class="btn btn-ghost btn-sm" href="/" data-link>先回概览</a>') + '</div>' +
+      '<div class="wizard-steps" role="tablist" aria-label="配置步骤">' + chips + '</div>' +
+      '<div class="wizard-card">' +
+      '<div class="step-eyebrow">第 ' + step + ' 步</div>' +
+      body +
+      '<div id="wiz-error" class="form-error" role="alert" style="margin-top:16px">' + icon('warning', 16) + '<span id="wiz-error-text"></span></div>' +
+      '<div class="wizard-actions">' +
+      (step > 1 ? '<button class="btn btn-ghost" type="button" id="wiz-prev">' + icon('arrowLeft', 15) + '上一步</button>' : '<span></span>') +
+      '<div class="wizard-actions-right">' +
+      (step < 7 ? '<button class="btn btn-primary btn-lg" type="button" id="wiz-next">保存并继续 ' + icon('arrowRight', 16) + '</button>' : '<button class="btn btn-primary btn-lg" type="button" id="wiz-finish">' + icon('check', 16) + '完成配置，进入后台</button>') +
+      '</div></div></div></div>';
+
+    // 步骤切换
+    view.querySelectorAll('[data-step]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.wizard.step = Number(btn.getAttribute('data-step'));
+        sessionStorage.setItem(wizardStepKey(), String(state.wizard.step));
+        renderWizardStep();
+      });
+    });
+    var prev = document.getElementById('wiz-prev');
+    if (prev) {
+      prev.addEventListener('click', function () {
+        state.wizard.step = Math.max(1, step - 1);
+        sessionStorage.setItem(wizardStepKey(), String(state.wizard.step));
+        renderWizardStep();
+      });
+    }
+    var next = document.getElementById('wiz-next');
+    if (next) {
+      next.addEventListener('click', function () { wizardNext(step, next); });
+    }
+    var finish = document.getElementById('wiz-finish');
+    if (finish) {
+      finish.addEventListener('click', function () { navigate('/'); });
+    }
+    bindWizardStep(step, s);
+    setupWizardPolling(step);
+  }
+
+  function showWizError(msg) {
+    var box = document.getElementById('wiz-error');
+    var text = document.getElementById('wiz-error-text');
+    if (!box || !text) { toast(msg, 'err'); return; }
+    text.textContent = msg;
+    box.classList.add('show');
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function clearWizError() {
+    var box = document.getElementById('wiz-error');
+    if (box) box.classList.remove('show');
+  }
+
+  function setupWizardPolling(step) {
+    if (step !== 5 && step !== 6) return;
+    var timer = setInterval(async function () {
+      if (document.hidden) return;
+      try {
+        var prev = state.wizard.status;
+        var s = await fetchGuideStatus();
+        if (state.wizard.step !== step) return;
+        if (step === 5 && prev.callback_verified_at !== s.callback_verified_at) {
+          renderWizardStep();
+        }
+        if (step === 6 && (prev.inbound_count !== s.inbound_count || JSON.stringify(prev.last_inbound) !== JSON.stringify(s.last_inbound))) {
+          renderWizardStep();
+        }
+      } catch (e) { /* 忽略轮询错误 */ }
+    }, 2000);
+    registerCleanup(function () { clearInterval(timer); });
+  }
+
+  function wizardStepBody(step, s) {
+    var bot = s.bot;
+    var base = s.base_url || '';
+    if (step === 1) {
+      return '<h2>先确认基础环境</h2>' +
+        '<p class="step-desc">这一步不填复杂的东西，只确认三件事：站点地址、HTTPS、服务器公网 IP。后面所有回调地址都是用这个站点地址拼出来的。</p>' +
+        '<div class="field"><label>当前访问地址</label><div class="copy-row"><input class="input mono" id="wiz-base-url" readonly value="' + esc(base) + '"><button class="btn btn-ghost" type="button" data-copy="' + esc(base) + '">' + icon('copy', 15) + '复制</button></div>' +
+        '<p class="hint">企业微信回调地址和验证码都依赖这个域名。上线后请通过 HTTPS 域名访问本页面。</p></div>' +
+        (s.https ? '<div class="callout ok">' + icon('check', 17) + '<div>当前已经是 HTTPS 访问，满足企业微信回调的基本要求。</div></div>' : '<div class="callout warn">' + icon('info', 17) + '<div>当前不是 HTTPS（可能是本地测试）。正式上线后必须通过 <strong>https://' + esc(s.host) + '</strong> 访问，否则企业微信回调和 ESA 验证码都无法正常工作。</div></div>') +
+        '<div class="field mt-16"><label for="wiz-ip">服务器公网 IP（用于加入企业微信「可信 IP」）</label><div class="copy-row"><input class="input mono" id="wiz-ip" placeholder="例如 1.2.3.4" value="' + esc(s.public_ip || '') + '"><button class="btn btn-ghost" type="button" id="wiz-detect-ip">' + icon('refresh', 15) + '自动探测</button></div><p class="hint">自动探测失败时请手动填写云服务器 VPS 的公网 IP，后面第 4 步还会再用到。</p></div>' +
+        '<div class="field"><label for="wiz-route">推送路径后缀</label><div class="copy-row"><input class="input mono" id="wiz-route" value="' + esc(bot.route_suffix || 'notify') + '" maxlength="32"><span class="badge">默认 notify</span></div><p class="hint">推送地址会变成 <span class="mono">' + esc(base + '/' + (bot.route_suffix || 'notify')) + '</span>，回调地址是它后面加 <span class="mono">/callback</span>。保持默认即可，除非你想改成别的。</p></div>';
+    }
+    if (step === 2) {
+      return '<h2>填写企业 ID（corpid）</h2>' +
+        '<p class="step-desc">企业 ID 相当于你企业微信的「身份证号」，用来确认消息确实属于你的企业。</p>' +
+        '<ol class="instructions"><li><span class="num-dot">1</span><span>打开企业微信管理后台，进入左侧 <strong>我的企业 → 企业信息</strong>。</span></li><li><span class="num-dot">2</span><span>在页面底部找到 <strong>企业 ID</strong>，复制它（通常以 ww 或 wx 开头，18 位左右）。</span></li><li><span class="num-dot">3</span><span>粘贴到下面，点「保存并继续」。</span></li></ol>' +
+        '<div class="callout">' + icon('info', 17) + '<div>示例格式：<span class="mono">ww1234567890abcdef</span>。注意不要多复制空格。</div></div>' +
+        '<div class="field mt-16"><label for="wiz-corpid">企业 ID</label><input class="input mono" id="wiz-corpid" placeholder="ww 或 wx 开头" value="' + esc(bot.corpid || '') + '" autocomplete="off" spellcheck="false"></div>';
+    }
+    if (step === 3) {
+      return '<h2>填写自建应用信息</h2>' +
+        '<p class="step-desc">我们要通过一个「自建应用」来收发消息。这里需要它的 AgentId 和 Secret，填完立刻能验证对不对。</p>' +
+        '<ol class="instructions"><li><span class="num-dot">1</span><span>企业微信管理后台 → <strong>应用管理 → 自建 → 创建应用</strong>（如果已经建过就点进去）。</span></li><li><span class="num-dot">2</span><span>在应用详情页找到 <strong>AgentId</strong>，复制到下面。</span></li><li><span class="num-dot">3</span><span>在详情页找到 <strong>Secret</strong>，点「查看」并复制（会发到你的企业微信里），粘贴到下面。</span></li></ol>' +
+        '<div class="form-grid"><div class="field"><label for="wiz-agentid">AgentId</label><input class="input mono" id="wiz-agentid" inputmode="numeric" placeholder="例如 1000002" value="' + esc(bot.agentid || '') + '"></div>' +
+        '<div class="field"><label for="wiz-secret">应用 Secret</label><input class="input mono" id="wiz-secret" type="password" autocomplete="off" placeholder="' + (bot.has_secret ? '已保存，留空表示不修改' : '粘贴应用的 Secret') + '"></div></div>' +
+        '<div class="callout">' + icon('shield', 17) + '<div>Secret 会加密保存，页面只显示「已配置」，不会回显明文。</div></div>' +
+        '<div class="form-actions mt-16"><button class="btn btn-soft" type="button" id="wiz-save-verify">' + icon('check', 15) + '保存并验证应用凭据</button>' +
+        (s.token_verified_at ? '<span class="badge ok"><span class="dot"></span>上次验证成功 · ' + esc(fmtShort(s.token_verified_at)) + '</span>' : '<span class="badge warn">还没验证过</span>') + '</div>' +
+        '<div id="wiz-verify-result" class="mt-12"></div>';
+    }
+    if (step === 4) {
+      var ip = s.public_ip || '';
+      return '<h2>配置可信 IP，并发一条测试消息</h2>' +
+        '<p class="step-desc">企业微信只允许「可信 IP」调用发消息接口，所以要把服务器公网 IP 加到应用里；同时确认你在应用的可见范围内。</p>' +
+        '<div class="callout">' + icon('info', 17) + '<div><strong>先把服务器公网 IP 加进企业微信：</strong><div class="copy-row mt-8"><input class="input mono" id="wiz-ip-show" readonly value="' + esc(ip || '（还没填写，请回到第 1 步填写或自动探测）') + '"><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(ip) + '" ' + (ip ? '' : 'disabled') + '>' + icon('copy', 14) + '复制 IP</button></div></div></div>' +
+        '<ol class="instructions mt-16">' +
+        '<li><span class="num-dot">1</span><span>企业微信管理后台 → 应用管理 → 自建 → 点开你的应用 → 找到 <strong>企业可信 IP</strong> → 点「配置」→ 粘贴上面的 IP → 保存。</span></li>' +
+        '<li><span class="num-dot">2</span><span>在同一页的 <strong>可见范围</strong> 里，确认包含你自己（以及需要收消息的成员账号）。</span></li>' +
+        '<li><span class="num-dot">3</span><span>进入 <strong>我的企业 → 微信插件</strong>，勾选 <strong>允许成员在微信插件中接收和回复聊天消息</strong>，然后用微信扫页面上的二维码关注插件。</span></li>' +
+        '<li><span class="num-dot">4</span><span>下面点「发送测试消息」，微信收到就说明推送打通了。</span></li></ol>' +
+        '<div class="field"><label for="wiz-touser">默认接收对象（成员账号）</label><input class="input mono" id="wiz-touser" value="' + esc(bot.touser || '@all') + '" placeholder="@all"><p class="hint">填 <span class="mono">@all</span> 表示发给应用可见范围内的所有人；只发给自己可以填你的成员账号（多个用竖线或逗号分隔）。如果只想发给部门或标签，请把这里留空并填写下面的部门/标签。</p></div>' +
+        '<div class="form-grid"><div class="field"><label for="wiz-toparty">默认部门 ID（可选）</label><input class="input mono" id="wiz-toparty" value="' + esc(bot.toparty || '') + '" placeholder="多个用逗号或竖线分隔"></div>' +
+        '<div class="field"><label for="wiz-totag">默认标签 ID（可选）</label><input class="input mono" id="wiz-totag" value="' + esc(bot.totag || '') + '" placeholder="多个用逗号或竖线分隔"></div></div>' +
+        '<div class="form-actions"><button class="btn btn-primary" type="button" id="wiz-test-send">' + icon('send', 15) + '发送测试消息到微信</button>' +
+        (s.test_sent_at ? '<span class="badge ok"><span class="dot"></span>已发送过测试消息 · ' + esc(fmtShort(s.test_sent_at)) + '</span>' : '') + '</div>' +
+        '<div id="wiz-test-result" class="mt-12"></div>';
+    }
+    if (step === 5) {
+      var secret = state.wizard.secret;
+      var hasCreds = bot.has_callback_token && bot.has_callback_aeskey;
+      var credsHTML = '';
+      if (secret) {
+        credsHTML = '<div class="callout ok">' + icon('check', 17) + '<div><strong>已生成并保存。</strong> 请立刻复制下面的 Token 和 EncodingAESKey 填到企业微信后台；离开页面后不再显示明文，如果丢了可以重新生成。</div></div>' +
+          '<div class="secret-box"><div class="secret-label"><span>回调 Token</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(secret.callback_token) + '">' + icon('copy', 13) + '复制</button></div><div class="secret-value">' + esc(secret.callback_token) + '</div></div>' +
+          '<div class="secret-box"><div class="secret-label"><span>EncodingAESKey</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(secret.callback_aeskey) + '">' + icon('copy', 13) + '复制</button></div><div class="secret-value">' + esc(secret.callback_aeskey) + '</div></div>';
+      } else if (hasCreds) {
+        credsHTML = '<div class="callout">' + icon('shield', 17) + '<div>回调 Token 与 EncodingAESKey 已保存（出于安全只显示「已配置」）。如果你在企业微信后台填的是之前生成的那一套就继续；如果忘了，点下面重新生成后要同步更新企业微信后台。</div></div>' +
+          '<div class="form-actions mt-12"><button class="btn btn-soft" type="button" id="wiz-gen-callback">' + icon('refresh', 15) + '重新生成 Token 与 EncodingAESKey</button></div>';
+      } else {
+        credsHTML = '<div class="callout warn">' + icon('info', 17) + '<div>还没有生成回调 Token 和 EncodingAESKey。点下面的按钮生成一套，然后复制到企业微信后台。</div></div>' +
+          '<div class="form-actions mt-12"><button class="btn btn-primary" type="button" id="wiz-gen-callback">' + icon('key', 15) + '生成 Token 与 EncodingAESKey</button></div>';
+      }
+      return '<h2>把消息回调接到企业微信</h2>' +
+        '<p class="step-desc">只有接上回调，你在微信里回复的话才会回到这里。下面这个地址要填到企业微信的「接收消息 → 设置 API 接收」里。</p>' +
+        '<div class="field"><label>回调 URL</label><div class="copy-row"><input class="input mono" id="wiz-callback-url" readonly value="' + esc(bot.callback_url) + '"><button class="btn btn-ghost" type="button" data-copy="' + esc(bot.callback_url) + '">' + icon('copy', 15) + '复制</button></div>' +
+        (s.https ? '' : '<p class="hint" style="color:var(--warn)">提示：当前不是 HTTPS 地址，企业微信会无法保存；上线后请用 https 域名重新打开本页复制。</p>') + '</div>' +
+        credsHTML +
+        '<ol class="instructions mt-16">' +
+        '<li><span class="num-dot">1</span><span>企业微信管理后台 → 应用管理 → 自建 → 点开你的应用 → 找到 <strong>接收消息</strong> → 点「设置 API 接收」。</span></li>' +
+        '<li><span class="num-dot">2</span><span>把上面的 <strong>回调 URL</strong> 粘贴到 URL 一栏。</span></li>' +
+        '<li><span class="num-dot">3</span><span>把 <strong>回调 Token</strong> 和 <strong>EncodingAESKey</strong> 分别粘贴到对应输入框（注意不要多空格）。</span></li>' +
+        '<li><span class="num-dot">4</span><span>点「保存」。企业微信会立刻访问我们的回调地址做验证，页面下方会自动变成「已验证通过」。</span></li></ol>' +
+        '<details style="margin-top:8px"><summary class="small muted" style="cursor:pointer">或者：粘贴企业微信后台已有的 Token / EncodingAESKey</summary>' +
+        '<div class="form-grid mt-12"><div class="field"><label for="wiz-own-token">Token</label><input class="input mono" id="wiz-own-token" placeholder="企业微信后台里的 Token"></div>' +
+        '<div class="field"><label for="wiz-own-aeskey">EncodingAESKey</label><input class="input mono" id="wiz-own-aeskey" placeholder="43 位 EncodingAESKey"></div></div>' +
+        '<button class="btn btn-ghost btn-sm" type="button" id="wiz-save-own-callback">保存我自己的 Token 和 EncodingAESKey</button></details>' +
+        '<div class="live-line ' + (s.callback_verified_at ? 'ok' : 'warn') + '" id="wiz-callback-live">' +
+        (s.callback_verified_at ? icon('check', 17) + '<span>企业微信已验证通过 · ' + esc(fmtTime(s.callback_verified_at)) + '</span>' : icon('clock', 17) + '<span>等待企业微信验证… 在企微后台点保存后这里会自动更新</span>') +
+        '</div>' +
+        '<button class="btn btn-ghost btn-sm" type="button" id="wiz-check-callback">' + icon('refresh', 14) + '我保存了，检测一下</button>';
+    }
+    if (step === 6) {
+      var last = s.last_inbound;
+      var live = '';
+      if (last) {
+        var dstatus = last.delivery_status === 'success' ? '已转发到后端' : last.delivery_status === 'failed' ? '转发失败（可在「接入后端」查看）' : last.delivery_status === 'pending' ? '正在转发' : '未配置转发（已存档，可在「消息记录」查看）';
+        live = '<div class="live-line ok">' + icon('check', 17) + '<div><strong>已经收到来自「' + esc(last.sender) + '」的消息：</strong>' + esc(last.content || '(非文本消息)') + '<div class="small muted mt-0" style="margin-top:2px">' + esc(fmtTime(last.created_at)) + ' · ' + esc(dstatus) + '</div></div></div>';
+      } else {
+        live = '<div class="live-line warn">' + icon('clock', 17) + '<span>正在等待你的微信回复… 在微信里给应用回一句话，这里 1～2 秒内会出现。</span></div>';
+      }
+      var devBox = s.dev_mode ? '<div class="callout warn mt-16">' + icon('info', 17) + '<div><strong>本地开发模式：</strong>没法走真实企业微信，可以直接模拟一条微信回复来验证后面的转发链路。<div class="copy-row mt-8"><input class="input" id="wiz-dev-content" placeholder="模拟回复内容，例如：你好，我是测试回复"><button class="btn btn-soft btn-sm" type="button" id="wiz-dev-simulate">模拟收到回复</button></div></div></div>' : '';
+      return '<h2>在微信里回一句话试试</h2>' +
+        '<p class="step-desc">这是整个链路最关键的一步：验证「你在微信里回复 → 机器人收到 → 存下来 → 转发给后端」真的通了。</p>' +
+        '<ol class="instructions"><li><span class="num-dot">1</span><span>打开你的<strong>个人微信</strong>，进入和企业微信插件关联的会话（就是你截图里收到推送的那个会话）。</span></li><li><span class="num-dot">2</span><span>直接回复任意一句话，例如「收到，帮我记一下」。</span></li><li><span class="num-dot">3</span><span>保持这个页面打开，最多等 2 秒，下面会出现你刚才发的内容。</span></li></ol>' +
+        '<div id="wiz-inbound-live">' + live + '</div>' +
+        devBox +
+        '<div class="callout mt-16">' + icon('info', 17) + '<div>如果一直没收到：先确认第 5 步显示「已验证通过」；再确认企业微信「微信插件」允许成员接收和回复聊天消息，且你在应用可见范围内、已在微信里关注了插件。</div></div>' +
+        '<div class="form-actions mt-12"><button class="btn btn-ghost btn-sm" type="button" id="wiz-check-inbound">' + icon('refresh', 14) + '我已在微信回复，检查一下</button></div>';
+    }
+    // step 7
+    var wh = s.webhook || { url: '', enabled: false, has_secret: false };
+    var whSecret = state.wizard.webhookSecret;
+    var readToken = state.wizard.readToken;
+    var sendUrl = bot.send_url;
+    var curlSample = 'curl -X POST "' + base + '/api/v1/messages?after_id=0&limit=50" \\\n  -H "Authorization: Bearer <你的读取 Token>"';
+    var curlCb = 'curl -s "' + sendUrl + '?sendkey=<你的 sendkey>&msg=你好，这是一条测试推送"';
+    var tokenBox = '';
+    if (whSecret) {
+      tokenBox += '<div class="secret-box"><div class="secret-label"><span>转发签名密钥（只显示这一次）</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(whSecret) + '">' + icon('copy', 13) + '复制</button></div><div class="secret-value">' + esc(whSecret) + '</div></div>';
+    }
+    if (readToken) {
+      tokenBox += '<div class="secret-box"><div class="secret-label"><span>拉取 API Token（只显示这一次）</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(readToken) + '">' + icon('copy', 13) + '复制</button></div><div class="secret-value">' + esc(readToken) + '</div></div>';
+    }
+    return '<h2>把你的后端接进来</h2>' +
+      '<p class="step-desc">收到微信回复后，我们提供两种方式交给你的后端程序：<strong>实时转发 webhook</strong> 和 <strong>按游标拉取的 API</strong>。可以只配一种，也可以两种都配（推荐，双保险）。</p>' +
+      '<div class="card" style="box-shadow:none;background:var(--surface-2);margin-bottom:16px"><div class="card-head" style="margin-bottom:10px"><div><h3 class="card-title">方式一：实时转发（webhook）</h3><p class="card-sub">收到消息后立刻 POST 到你填的地址，带 HMAC-SHA256 签名，失败自动重试 3 次。</p></div></div>' +
+      '<div class="field"><label for="wiz-webhook-url">后端接收地址</label><input class="input mono" id="wiz-webhook-url" placeholder="https://your-backend.example.com/wecom/notify" value="' + esc(wh.url || '') + '"></div>' +
+      '<div class="form-actions"><label class="switch"><input type="checkbox" id="wiz-webhook-enabled" ' + (wh.enabled ? 'checked' : '') + '><span class="switch-track"></span><span>启用实时转发</span></label>' +
+      '<button class="btn btn-primary" type="button" id="wiz-save-webhook">保存转发配置</button>' +
+      (wh.has_secret ? '<button class="btn btn-ghost" type="button" id="wiz-regen-secret">' + icon('refresh', 14) + '重新生成签名密钥</button>' : '') +
+      '<button class="btn btn-ghost" type="button" id="wiz-test-webhook"' + (wh.has_secret && wh.url ? '' : ' disabled') + '>' + icon('send', 14) + '发送测试事件</button></div>' +
+      '<div id="wiz-webhook-result" class="mt-12"></div>' +
+      '<div class="hint mt-12">签名校验方式：<span class="mono">X-Wecom-Notice-Signature = "sha256=" + HMAC_SHA256(secret, timestamp + "." + 原始请求体)</span>，时间戳在 <span class="mono">X-Wecom-Notice-Timestamp</span> 头里。</div></div>' +
+      '<div class="card" style="box-shadow:none;background:var(--surface-2);margin-bottom:16px"><div class="card-head" style="margin-bottom:10px"><div><h3 class="card-title">方式二：拉取 API</h3><p class="card-sub">你的后端定时来拉取新消息，适合没有公网地址的后端程序。</p></div></div>' +
+      '<div class="form-actions"><button class="btn btn-soft" type="button" id="wiz-gen-read-token">' + icon('key', 15) + '生成读取 Token</button>' +
+      '<span class="badge">' + (s.read_token_count > 0 ? '已有 ' + s.read_token_count + ' 个 Token' : '还没有 Token') + '</span></div>' +
+      '<div class="code-block with-copy mt-12"><button class="code-copy" type="button" data-copy="' + esc(curlSample) + '">复制</button>' + esc(curlSample) + '</div></div>' +
+      tokenBox +
+      '<div class="callout">' + icon('info', 17) + '<div><strong>别忘了推送地址：</strong> 兼容 WeComchan 的调用方式：<div class="code-block with-copy mt-8" style="margin-bottom:0"><button class="code-copy" type="button" data-copy="' + esc(curlCb) + '">复制</button>' + esc(curlCb) + '</div><div class="hint mt-8">sendkey 可在「接入后端」页面生成和复制（页面只显示一次明文）。</div></div></div>';
+  }
+
+  function bindWizardStep(step, s) {
+    var base = s.base_url || '';
+    if (step === 1) {
+      var detectBtn = document.getElementById('wiz-detect-ip');
+      if (detectBtn) {
+        detectBtn.addEventListener('click', async function () {
+          detectBtn.disabled = true;
+          detectBtn.textContent = '探测中…';
+          try {
+            var res = await api('/api/admin/detect-public-ip', { method: 'POST' });
+            document.getElementById('wiz-ip').value = res.ip;
+            toast('已探测到公网 IP：' + res.ip, 'ok');
+          } catch (e) {
+            toast(e.message, 'err');
+          } finally {
+            detectBtn.disabled = false;
+            detectBtn.innerHTML = icon('refresh', 15) + '自动探测';
+          }
+        });
+      }
+    }
+    if (step === 3) {
+      var verifyBtn = document.getElementById('wiz-save-verify');
+      if (verifyBtn) {
+        verifyBtn.addEventListener('click', async function () {
+          clearWizError();
+          var agentid = Number(document.getElementById('wiz-agentid').value.trim() || 0);
+          var secret = document.getElementById('wiz-secret').value.trim();
+          if (!agentid || agentid < 1) { showWizError('请填写正确的 AgentId（纯数字）'); return; }
+          verifyBtn.disabled = true;
+          verifyBtn.textContent = '正在验证…';
+          try {
+            var payload = { agentid: agentid };
+            if (secret) payload.corpsecret = secret;
+            await api(botPath(wizardBotId(), ''), { method: 'PUT', body: payload });
+            var res = await api(botPath(wizardBotId(), '/verify'), { method: 'POST' });
+            document.getElementById('wiz-verify-result').innerHTML = '<div class="callout ok">' + icon('check', 17) + '<div>' + esc(res.message || '验证成功') + '</div></div>';
+            var fresh = await fetchGuideStatus();
+            state.wizard.status = fresh;
+            toast('应用凭据验证成功', 'ok');
+            // 更新状态标记即可，不重绘整个页面以保留成功提示
+            verifyBtn.disabled = false;
+            verifyBtn.innerHTML = icon('check', 15) + '再次验证';
+          } catch (e) {
+            document.getElementById('wiz-verify-result').innerHTML = '<div class="callout err">' + icon('warning', 17) + '<div>' + esc(e.message) + '</div></div>';
+            verifyBtn.disabled = false;
+            verifyBtn.innerHTML = icon('check', 15) + '保存并验证应用凭据';
+          }
+        });
+      }
+    }
+    if (step === 4) {
+      var testBtn = document.getElementById('wiz-test-send');
+      if (testBtn) {
+        testBtn.addEventListener('click', async function () {
+          clearWizError();
+          var touser = document.getElementById('wiz-touser').value.trim();
+          var toparty = document.getElementById('wiz-toparty').value.trim();
+          var totag = document.getElementById('wiz-totag').value.trim();
+          var targetBody = { touser: touser, toparty: toparty, totag: totag };
+          testBtn.disabled = true;
+          testBtn.textContent = '正在发送…';
+          try {
+            await api(botPath(wizardBotId(), ''), { method: 'PUT', body: targetBody });
+            var res = await api(botPath(wizardBotId(), '/test-send'), { method: 'POST', body: { msg: '这是一条来自消息中转站的测试消息，看到它说明推送链路已经打通。' } });
+            document.getElementById('wiz-test-result').innerHTML = '<div class="callout ok">' + icon('check', 17) + '<div>' + esc(res.message || '已发送，请查看微信') + '</div></div>';
+            await fetchGuideStatus();
+            toast('测试消息已发送', 'ok');
+          } catch (e) {
+            document.getElementById('wiz-test-result').innerHTML = '<div class="callout err">' + icon('warning', 17) + '<div>' + esc(e.message) + '</div></div>';
+          } finally {
+            testBtn.disabled = false;
+            testBtn.innerHTML = icon('send', 15) + '发送测试消息到微信';
+          }
+        });
+      }
+    }
+    if (step === 5) {
+      var genBtn = document.getElementById('wiz-gen-callback');
+      if (genBtn) {
+        genBtn.addEventListener('click', async function () {
+          clearWizError();
+          var existing = state.wizard.status.bot.has_callback_token;
+          if (existing) {
+            var ok = await confirmDialog({ title: '重新生成回调凭据？', message: '重新生成后，旧的 Token 和 EncodingAESKey 立即失效，你需要把新的一套重新粘贴到企业微信后台并保存。', confirmText: '继续生成' });
+            if (!ok) return;
+          }
+          genBtn.disabled = true;
+          genBtn.textContent = '正在生成…';
+          try {
+            var res = await api(botPath(wizardBotId(), '/generate-callback'), { method: 'POST' });
+            state.wizard.secret = { callback_token: res.callback_token, callback_aeskey: res.callback_aeskey };
+            await fetchGuideStatus();
+            renderWizardStep();
+            toast('已生成，请复制到企业微信后台', 'ok');
+          } catch (e) {
+            showWizError(e.message);
+            genBtn.disabled = false;
+            genBtn.innerHTML = icon('key', 15) + '生成 Token 与 EncodingAESKey';
+          }
+        });
+      }
+      var ownBtn = document.getElementById('wiz-save-own-callback');
+      if (ownBtn) {
+        ownBtn.addEventListener('click', async function () {
+          clearWizError();
+          var token = document.getElementById('wiz-own-token').value.trim();
+          var aes = document.getElementById('wiz-own-aeskey').value.trim();
+          if (!token || !aes) { showWizError('请把 Token 和 EncodingAESKey 都填上'); return; }
+          ownBtn.disabled = true;
+          try {
+            await api(botPath(wizardBotId(), ''), { method: 'PUT', body: { callback_token: token, callback_aeskey: aes } });
+            state.wizard.secret = null;
+            await fetchGuideStatus();
+            renderWizardStep();
+            toast('已保存，请到企业微信后台点保存', 'ok');
+          } catch (e) {
+            ownBtn.disabled = false;
+            showWizError(e.message);
+          }
+        });
+      }
+      var checkBtn = document.getElementById('wiz-check-callback');
+      if (checkBtn) {
+        checkBtn.addEventListener('click', async function () {
+          try {
+            await fetchGuideStatus();
+            renderWizardStep();
+            if (state.wizard.status.callback_verified_at) { toast('企业微信已验证通过', 'ok'); } else { toast('还没检测到企业微信的验证请求，请确认已在企微后台点保存', 'warn'); }
+          } catch (e) { toast(e.message, 'err'); }
+        });
+      }
+    }
+    if (step === 6) {
+      var simBtn = document.getElementById('wiz-dev-simulate');
+      if (simBtn) {
+        simBtn.addEventListener('click', async function () {
+          var content = document.getElementById('wiz-dev-content').value.trim() || '这是一条模拟的微信回复';
+          simBtn.disabled = true;
+          try {
+            var botRoute = (state.wizard.status && state.wizard.status.bot && state.wizard.status.bot.route_suffix) || '';
+            var res = await api('/api/dev/simulate-callback', { method: 'POST', body: { from: 'dev_user', content: content, route: botRoute } });
+            if (!res.ok) { toast('模拟失败：' + (res.response || '未知错误'), 'err'); }
+            else { toast('已模拟一条回复', 'ok'); }
+            await fetchGuideStatus();
+            renderWizardStep();
+          } catch (e) { toast(e.message, 'err'); }
+          finally { if (simBtn) simBtn.disabled = false; }
+        });
+      }
+      var checkInbound = document.getElementById('wiz-check-inbound');
+      if (checkInbound) {
+        checkInbound.addEventListener('click', async function () {
+          try {
+            await fetchGuideStatus();
+            renderWizardStep();
+            if (state.wizard.status.inbound_count > 0) { toast('已经收到入站消息', 'ok'); } else { toast('还没收到，请再在微信里发一次试试', 'warn'); }
+          } catch (e) { toast(e.message, 'err'); }
+        });
+      }
+    }
+    if (step === 7) {
+      var saveWh = document.getElementById('wiz-save-webhook');
+      if (saveWh) {
+        saveWh.addEventListener('click', async function () {
+          clearWizError();
+          var url = document.getElementById('wiz-webhook-url').value.trim();
+          var enabled = document.getElementById('wiz-webhook-enabled').checked;
+          if (enabled && !url) { showWizError('启用实时转发前请先填写后端接收地址'); return; }
+          saveWh.disabled = true;
+          try {
+            var res = await api(webhookPath(wizardBotId(), ''), { method: 'PUT', body: { url: url, enabled: enabled } });
+            if (res.secret) state.wizard.webhookSecret = res.secret;
+            await fetchGuideStatus();
+            renderWizardStep();
+            toast('转发配置已保存', 'ok');
+          } catch (e) { saveWh.disabled = false; showWizError(e.message); }
+        });
+      }
+      var regen = document.getElementById('wiz-regen-secret');
+      if (regen) {
+        regen.addEventListener('click', async function () {
+          var ok = await confirmDialog({ title: '重新生成签名密钥？', message: '重新生成后，旧密钥立即失效，你的后端程序需要同步更新签名校验用的密钥。', confirmText: '重新生成' });
+          if (!ok) return;
+          try {
+            var url = document.getElementById('wiz-webhook-url').value.trim();
+            var enabled = document.getElementById('wiz-webhook-enabled').checked;
+            var res = await api(webhookPath(wizardBotId(), ''), { method: 'PUT', body: { url: url, enabled: enabled, generate_secret: true } });
+            state.wizard.webhookSecret = res.secret || null;
+            await fetchGuideStatus();
+            renderWizardStep();
+            toast('已生成新的签名密钥，请复制保存', 'ok');
+          } catch (e) { showWizError(e.message); }
+        });
+      }
+      var testWh = document.getElementById('wiz-test-webhook');
+      if (testWh) {
+        testWh.addEventListener('click', async function () {
+          testWh.disabled = true;
+          testWh.textContent = '发送中…';
+          try {
+            var res = await api(webhookPath(wizardBotId(), '/test'), { method: 'POST' });
+            if (res.ok) {
+              document.getElementById('wiz-webhook-result').innerHTML = '<div class="callout ok">' + icon('check', 17) + '<div>' + esc(res.message || '测试事件已送达') + ' · 响应：' + esc(res.response || '(空)') + '</div></div>';
+            } else {
+              document.getElementById('wiz-webhook-result').innerHTML = '<div class="callout err">' + icon('warning', 17) + '<div>发送失败：' + esc(res.error || '未知错误') + (res.status_code ? '（HTTP ' + res.status_code + '）' : '') + '</div></div>';
+            }
+          } catch (e) { showWizError(e.message); }
+          finally { testWh.disabled = false; testWh.innerHTML = icon('send', 14) + '发送测试事件'; }
+        });
+      }
+      var genRead = document.getElementById('wiz-gen-read-token');
+      if (genRead) {
+        genRead.addEventListener('click', async function () {
+          genRead.disabled = true;
+          try {
+            var res = await api('/api/admin/tokens', { method: 'POST', body: { name: '后端读取', bot_id: state.wizard.botId || 0 } });
+            state.wizard.readToken = res.token;
+            await fetchGuideStatus();
+            renderWizardStep();
+            toast('已生成读取 Token，请复制保存', 'ok');
+          } catch (e) { genRead.disabled = false; showWizError(e.message); }
+        });
+      }
+    }
+  }
+
+  async function wizardNext(step, btn) {
+    clearWizError();
+    btn.disabled = true;
+    var original = btn.innerHTML;
+    btn.textContent = '正在保存…';
+    try {
+      var s = state.wizard.status;
+      if (step === 1) {
+        var route = document.getElementById('wiz-route').value.trim().toLowerCase() || 'notify';
+        var ip = document.getElementById('wiz-ip').value.trim();
+        await api(botPath(wizardBotId(), ''), { method: 'PUT', body: { route_suffix: route } });
+        if (ip) await api('/api/admin/settings', { method: 'PUT', body: { server_public_ip: ip } });
+      } else if (step === 2) {
+        var corpid = document.getElementById('wiz-corpid').value.trim();
+        if (!/^(ww|wx)[0-9A-Za-z]{10,32}$/.test(corpid)) {
+          throw new Error('企业 ID 格式看起来不对：通常以 ww 或 wx 开头，只包含字母和数字');
+        }
+        await api(botPath(wizardBotId(), ''), { method: 'PUT', body: { corpid: corpid } });
+      } else if (step === 3) {
+        var agentid = Number(document.getElementById('wiz-agentid').value.trim() || 0);
+        var secret = document.getElementById('wiz-secret').value.trim();
+        if (!agentid || agentid < 1) throw new Error('请填写正确的 AgentId（纯数字）');
+        if (!secret && !s.bot.has_secret) throw new Error('请填写应用的 Secret');
+        var payload = { agentid: agentid };
+        if (secret) payload.corpsecret = secret;
+        await api(botPath(wizardBotId(), ''), { method: 'PUT', body: payload });
+      } else if (step === 4) {
+        var touser = document.getElementById('wiz-touser').value.trim();
+        var toparty = document.getElementById('wiz-toparty').value.trim();
+        var totag = document.getElementById('wiz-totag').value.trim();
+        await api(botPath(wizardBotId(), ''), { method: 'PUT', body: { touser: touser, toparty: toparty, totag: totag } });
+      } else if (step === 5) {
+        if (!state.wizard.status.bot.has_callback_token || !state.wizard.status.bot.has_callback_aeskey) {
+          throw new Error('还没有保存回调 Token 和 EncodingAESKey，请先点上面的生成按钮');
+        }
+      }
+      if (step === 7) {
+        navigate('/');
+        return;
+      }
+      await fetchGuideStatus();
+      state.wizard.step = Math.min(7, step + 1);
+      sessionStorage.setItem(wizardStepKey(), String(state.wizard.step));
+      renderWizardStep();
+    } catch (e) {
+      showWizError(e.message);
+      btn.disabled = false;
+      btn.innerHTML = original;
+    }
+  }
+
+  /* ---------------- 发送消息页 ---------------- */
+
+  async function renderSendPage() {
+    var view = viewEl();
+    view.innerHTML = loadingHTML();
+    var bots = [];
+    try {
+      var resBots = await api('/api/admin/bots');
+      bots = resBots.bots || [];
+    } catch (e) { bots = []; }
+    var qBot = parseInt(queryParam('bot') || '0', 10) || null;
+    if (qBot) state.sendBotId = qBot;
+    var selected = null;
+    if (state.sendBotId) {
+      selected = bots.find(function (b) { return b.id === state.sendBotId; }) || null;
+    }
+    if (!selected && bots.length > 0) {
+      selected = bots.find(function (b) { return b.enabled; }) || bots[0];
+      state.sendBotId = selected.id;
+    }
+    var isAdmin = state.user.role === 'admin';
+    var botId = selected ? selected.id : 0;
+    var routeSuffix = (selected && selected.route_suffix) || 'notify';
+    var defaultTo = (selected && selected.touser) || '@all';
+    var botSelect = '';
+    if (bots.length > 1) {
+      botSelect = '<div class="field"><label for="send-bot-select">发送机器人</label><select class="select" id="send-bot-select">' +
+        bots.map(function (b) {
+          return '<option value="' + b.id + '"' + (b.id === botId ? ' selected' : '') + '>' + esc(b.name) + '（/' + esc(b.route_suffix) + '）' + (b.enabled ? '' : ' · 已停用') + '</option>';
+        }).join('') + '</select></div>';
+    }
+    view.innerHTML =
+      '<div class="page-head"><div><h1>发送消息</h1><p>在这里手动发一条消息到微信，验证链路是否正常。</p></div></div>' +
+      '<div class="grid grid-2" style="align-items:start">' +
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">发一条消息</h3><p class="card-sub">' + (isAdmin ? '默认发往：' + esc(defaultTo) + '，也可以在下面临时指定接收人。' : '消息会通过机器人发到你的微信。') + '</p></div></div>' +
+      botSelect +
+      '<div class="field"><span class="field-label">消息类型</span><div class="segmented" id="send-type-seg"><button type="button" class="active" data-type="text">文本</button><button type="button" data-type="markdown">Markdown</button><button type="button" data-type="image">图片</button><button type="button" data-type="textcard">链接卡片</button></div>' +
+      '<p class="hint">提示：企业微信客户端支持 Markdown，但推送到微信端时微信不支持显示 Markdown（会提示消息格式不支持），建议使用纯文本并用换行、空行排版。含验证码的消息会自动提取验证码并以纯文本重排（可在「机器人 → 编辑」中关闭）。</p></div>' +
+      '<div id="send-text-panel"><div class="field"><label for="send-msg">消息内容</label><textarea class="textarea" id="send-msg" placeholder="输入要推送到微信的内容…" maxlength="4096"></textarea><p class="hint" id="send-len-hint">0 个字符（文本最多 2048 字节，Markdown 最多 4096 字节）</p></div></div>' +
+      '<div id="send-image-panel" style="display:none">' +
+      '<div class="field"><label for="send-image-file">上传图片（JPEG / PNG，最大 2MB）</label><input class="input" type="file" id="send-image-file" accept="image/jpeg,image/png"></div>' +
+      '<div class="field"><label for="send-image-url">或填写图片 URL</label><input class="input mono" id="send-image-url" placeholder="https://example.com/pic.png"></div>' +
+      '<p class="hint">图片会先上传到企业微信临时素材再发送；远程 URL 会做内网地址拦截，且只允许 JPEG / PNG。</p>' +
+      '<div id="send-image-preview" class="media-preview mt-12"></div></div>' +
+      '<div id="send-textcard-panel" style="display:none">' +
+      '<div class="field"><label for="send-card-title">卡片标题</label><input class="input" id="send-card-title" maxlength="128" placeholder="例如：服务器告警通知"></div>' +
+      '<div class="field"><label for="send-card-desc">卡片描述</label><textarea class="textarea" id="send-card-desc" rows="2" maxlength="512" placeholder="展示在标题下方的摘要说明"></textarea></div>' +
+      '<div class="field"><label for="send-card-url">跳转链接</label><input class="input mono" id="send-card-url" placeholder="https://example.com/detail"></div>' +
+      '<div class="field" style="max-width:220px"><label for="send-card-btn">按钮文字（可选，最多 4 字）</label><input class="input" id="send-card-btn" maxlength="4" placeholder="详情"></div></div>' +
+      '<div class="field"><label for="send-touser">接收对象（可选）</label><input class="input mono" id="send-touser" placeholder="留空使用默认接收对象（' + esc(defaultTo) + '）"></div>' +
+      '<details style="margin-bottom:14px"><summary class="small muted" style="cursor:pointer">高级：按部门 / 标签发送（可选）</summary>' +
+      '<div class="form-grid mt-12"><div class="field"><label for="send-toparty">部门 ID</label><input class="input mono" id="send-toparty" placeholder="多个用逗号或竖线分隔"></div>' +
+      '<div class="field"><label for="send-totag">标签 ID</label><input class="input mono" id="send-totag" placeholder="多个用逗号或竖线分隔"></div></div>' +
+      '<p class="hint">填写部门或标签时只按这里和上面的接收对象发送；如果只想发给部门/标签，请保持接收对象留空。</p></details>' +
+      '<div id="send-error" class="form-error" role="alert">' + icon('warning', 16) + '<span id="send-error-text"></span></div>' +
+      '<div class="form-actions"><button class="btn btn-primary btn-lg" type="button" id="send-btn">' + icon('send', 16) + '发送到微信</button>' +
+      (isAdmin ? '<a class="btn btn-ghost" href="/integrations' + (botId ? '?bot=' + botId : '') + '" data-link>推送地址与 sendkey</a>' : '') + '</div>' +
+      '<div id="send-result" class="mt-12"></div></div>' +
+      '<div class="card"><h3 class="card-title">给脚本 / 后端的提示</h3><p class="card-sub">除了这个页面，你还可以用程序直接推消息。</p>' +
+      '<div class="callout mt-12">' + icon('info', 17) + '<div>兼容你原来 WeComchan 的用法：调用 <span class="mono">GET/POST /' + esc(routeSuffix) + '</span>，带上 <span class="mono">sendkey</span> 和 <span class="mono">msg</span> 两个参数即可。</div></div>' +
+      '<div class="callout mt-12">' + icon('shield', 17) + '<div>发送记录会保存在「消息记录」里；如果企业微信返回错误，这里会直接显示中文原因和修复建议。</div></div></div></div>';
+
+    var botSelectEl = document.getElementById('send-bot-select');
+    if (botSelectEl) {
+      botSelectEl.addEventListener('change', function () {
+        state.sendBotId = Number(botSelectEl.value);
+        renderSendPage();
+      });
+    }
+    var msgType = 'text';
+    var selectedImageData = '';
+    var seg = document.getElementById('send-type-seg');
+    var msgEl = document.getElementById('send-msg');
+    var hint = document.getElementById('send-len-hint');
+    var textPanel = document.getElementById('send-text-panel');
+    var imagePanel = document.getElementById('send-image-panel');
+    var cardPanel = document.getElementById('send-textcard-panel');
+    function updatePanels() {
+      textPanel.style.display = (msgType === 'text' || msgType === 'markdown') ? '' : 'none';
+      imagePanel.style.display = msgType === 'image' ? '' : 'none';
+      cardPanel.style.display = msgType === 'textcard' ? '' : 'none';
+    }
+    function updateLen() {
+      var bytes = new TextEncoder().encode(msgEl.value).length;
+      var limit = msgType === 'markdown' ? 4096 : 2048;
+      hint.textContent = msgEl.value.length + ' 个字符 / ' + bytes + ' 字节（上限 ' + limit + ' 字节）';
+      hint.style.color = bytes > limit ? 'var(--danger)' : '';
+    }
+    seg.querySelectorAll('button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        msgType = b.getAttribute('data-type');
+        seg.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x === b); });
+        msgEl.placeholder = msgType === 'markdown' ? '支持 **加粗**、> 引用、[链接](url) 等企业微信 Markdown 语法…' : '输入要推送到微信的内容…';
+        updatePanels();
+        updateLen();
+      });
+    });
+    var imageFileEl = document.getElementById('send-image-file');
+    var imagePreviewEl = document.getElementById('send-image-preview');
+    imageFileEl.addEventListener('change', function () {
+      selectedImageData = '';
+      imagePreviewEl.innerHTML = '';
+      var file = imageFileEl.files && imageFileEl.files[0];
+      if (!file) return;
+      if (file.size > 2 * 1024 * 1024) {
+        toast('图片超过 2MB，请压缩后再上传', 'warn');
+        imageFileEl.value = '';
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function () {
+        selectedImageData = String(reader.result || '');
+        imagePreviewEl.innerHTML = '<img src="' + esc(selectedImageData) + '" alt="图片预览">';
+      };
+      reader.onerror = function () { toast('读取图片文件失败', 'err'); };
+      reader.readAsDataURL(file);
+    });
+    msgEl.addEventListener('input', updateLen);
+    updatePanels();
+    updateLen();
+
+    var sendBtn = document.getElementById('send-btn');
+    sendBtn.addEventListener('click', async function () {
+      var errBox = document.getElementById('send-error');
+      var errText = document.getElementById('send-error-text');
+      var resultBox = document.getElementById('send-result');
+      errBox.classList.remove('show');
+      resultBox.innerHTML = '';
+      var msg = msgEl.value;
+      var body = { msg_type: msgType };
+      if (msgType === 'text' || msgType === 'markdown') {
+        if (!msg.trim()) {
+          errText.textContent = '请先输入消息内容';
+          errBox.classList.add('show');
+          return;
+        }
+        body.msg = msg;
+      } else if (msgType === 'image') {
+        var imageUrl = document.getElementById('send-image-url').value.trim();
+        if (selectedImageData) body.image_base64 = selectedImageData;
+        else if (imageUrl) body.image_url = imageUrl;
+        else {
+          errText.textContent = '请选择一张图片文件，或填写图片 URL';
+          errBox.classList.add('show');
+          return;
+        }
+      } else if (msgType === 'textcard') {
+        var cardTitle = document.getElementById('send-card-title').value.trim();
+        var cardUrl = document.getElementById('send-card-url').value.trim();
+        if (!cardTitle || !cardUrl) {
+          errText.textContent = '请填写卡片标题和跳转链接';
+          errBox.classList.add('show');
+          return;
+        }
+        body.title = cardTitle;
+        body.description = document.getElementById('send-card-desc').value.trim();
+        body.url = cardUrl;
+        body.btntxt = document.getElementById('send-card-btn').value.trim();
+      }
+      sendBtn.disabled = true;
+      sendBtn.textContent = '正在发送…';
+      try {
+        var to = document.getElementById('send-touser').value.trim();
+        if (to) body.touser = to;
+        var topartyEl = document.getElementById('send-toparty');
+        var totagEl = document.getElementById('send-totag');
+        var toparty = topartyEl ? topartyEl.value.trim() : '';
+        var totag = totagEl ? totagEl.value.trim() : '';
+        if (toparty) body.toparty = toparty;
+        if (totag) body.totag = totag;
+        var res = await api(botPath(botId, '/test-send'), { method: 'POST', body: body });
+        resultBox.innerHTML = '<div class="callout ok">' + icon('check', 17) + '<div><strong>' + esc(res.message || '发送成功') + '</strong><div class="small muted">消息编号 #' + esc(res.message_id) + ' · ' + esc(fmtTime(new Date().toISOString())) + '</div></div></div>';
+        toast('消息已发送', 'ok');
+      } catch (e) {
+        errText.textContent = e.message;
+        errBox.classList.add('show');
+      } finally {
+        sendBtn.disabled = false;
+        sendBtn.innerHTML = icon('send', 16) + '发送到微信';
+      }
+    });
+  }
+
+  /* ---------------- 消息记录页 ---------------- */
+
+  async function renderMessagesPage() {
+    var view = viewEl();
+    var qBot = queryParam('bot');
+    if (qBot) state.messages.botId = qBot;
+    var bots = [];
+    try {
+      var rb = await api('/api/admin/bots');
+      bots = rb.bots || [];
+    } catch (e) { bots = []; }
+    var botSelect = '';
+    if (bots.length > 0) {
+      botSelect = '<select class="select" id="msg-bot" aria-label="机器人筛选"><option value="">全部机器人</option>' +
+        bots.map(function (b) {
+          var sel = String(state.messages.botId) === String(b.id) ? ' selected' : '';
+          return '<option value="' + b.id + '"' + sel + '>' + esc(b.name) + '（/' + esc(b.route_suffix) + '）</option>';
+        }).join('') + '</select>';
+    }
+    view.innerHTML =
+      '<div class="page-head"><div><h1>消息记录</h1><p>所有推送出去的消息和从微信收到的回复都会保存在这里。</p></div>' +
+      '<button class="btn btn-ghost btn-sm" type="button" id="msg-refresh">' + icon('refresh', 15) + '刷新</button></div>' +
+      '<div class="card">' +
+      '<form id="msg-filter" class="toolbar" role="search">' +
+      '<div class="search-box">' + icon('search', 16).replace('class="icon"', 'class="icon search-icon"') + '<input class="input" id="msg-q" placeholder="搜索消息内容…" value="' + esc(state.messages.q) + '"></div>' +
+      '<div class="segmented" id="msg-dir-seg"><button type="button" data-dir="" class="' + (state.messages.direction === '' ? 'active' : '') + '">全部</button><button type="button" data-dir="in" class="' + (state.messages.direction === 'in' ? 'active' : '') + '">收到</button><button type="button" data-dir="out" class="' + (state.messages.direction === 'out' ? 'active' : '') + '">发出</button></div>' +
+      botSelect +
+      '<input class="input date-input" type="date" id="msg-from" aria-label="开始日期" value="' + esc(state.messages.from) + '">' +
+      '<span class="muted small">至</span>' +
+      '<input class="input date-input" type="date" id="msg-to" aria-label="结束日期" value="' + esc(state.messages.to) + '">' +
+      '<button class="btn btn-soft btn-sm" type="submit">' + icon('search', 14) + '搜索</button>' +
+      '<button class="btn btn-ghost btn-sm" type="button" id="msg-reset">重置</button>' +
+      '</form>' +
+      '<div id="msg-area">' + loadingHTML() + '</div>' +
+      '<div class="pagination" id="msg-pagination"></div></div>';
+
+    var msgBotEl = document.getElementById('msg-bot');
+    if (msgBotEl) {
+      msgBotEl.addEventListener('change', function () {
+        state.messages.botId = msgBotEl.value;
+        state.messages.page = 1;
+        loadMessages();
+      });
+    }
+    var dir = state.messages.direction;
+    var dirSeg = document.getElementById('msg-dir-seg');
+    dirSeg.querySelectorAll('button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        dir = b.getAttribute('data-dir');
+        state.messages.direction = dir;
+        state.messages.page = 1;
+        dirSeg.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x === b); });
+        loadMessages();
+      });
+    });
+
+    function readFilters() {
+      state.messages.q = document.getElementById('msg-q').value.trim();
+      state.messages.from = document.getElementById('msg-from').value;
+      state.messages.to = document.getElementById('msg-to').value;
+    }
+
+    async function loadMessages(silent) {
+      var area = document.getElementById('msg-area');
+      if (!silent) area.innerHTML = loadingHTML();
+      var params = new URLSearchParams();
+      params.set('page', String(state.messages.page));
+      params.set('size', String(state.messages.size));
+      if (state.messages.q) params.set('q', state.messages.q);
+      if (state.messages.direction) params.set('direction', state.messages.direction);
+      if (state.messages.botId) params.set('bot_id', state.messages.botId);
+      if (state.messages.from) params.set('from', state.messages.from);
+      if (state.messages.to) params.set('to', state.messages.to);
+      try {
+        var data = await api('/api/admin/messages?' + params.toString());
+        state.messages.items = data.messages || [];
+        state.messages.total = data.total || 0;
+        var pages = Math.max(1, Math.ceil(state.messages.total / state.messages.size));
+        if (state.messages.page > pages) {
+          state.messages.page = pages;
+          return loadMessages(silent);
+        }
+        if (state.messages.items.length === 0) {
+          area.innerHTML = '<div class="empty-state"><div class="empty-icon">' + icon('inbox', 22) + '</div><h3>没有找到消息</h3><p>换个关键词、日期或方向再试试。</p></div>';
+        } else {
+          area.innerHTML = '<div class="table-wrap"><table><thead><tr><th>时间</th><th>方向</th><th>类型</th><th>机器人</th><th>对方</th><th>内容</th><th>状态</th></tr></thead><tbody>' +
+            state.messages.items.map(function (m) { return messageRowHTML(m); }).join('') + '</tbody></table></div>';
+          bindMessageRows(area, state.messages.items);
+        }
+        document.getElementById('msg-pagination').innerHTML =
+          '<span>共 ' + state.messages.total + ' 条 · 第 ' + state.messages.page + ' / ' + pages + ' 页</span>' +
+          '<div class="pagination-btns"><button class="btn btn-ghost btn-sm" type="button" id="msg-prev"' + (state.messages.page <= 1 ? ' disabled' : '') + '>' + icon('arrowLeft', 14) + '上一页</button>' +
+          '<button class="btn btn-ghost btn-sm" type="button" id="msg-next"' + (state.messages.page >= pages ? ' disabled' : '') + '>下一页' + icon('arrowRight', 14) + '</button></div>';
+        var prev = document.getElementById('msg-prev');
+        var next = document.getElementById('msg-next');
+        if (prev) prev.addEventListener('click', function () { state.messages.page -= 1; loadMessages(); });
+        if (next) next.addEventListener('click', function () { state.messages.page += 1; loadMessages(); });
+      } catch (e) {
+        if (!silent) area.innerHTML = errorHTML(e.message);
+      }
+    }
+
+    document.getElementById('msg-filter').addEventListener('submit', function (e) {
+      e.preventDefault();
+      readFilters();
+      state.messages.page = 1;
+      loadMessages();
+    });
+    document.getElementById('msg-reset').addEventListener('click', function () {
+      document.getElementById('msg-q').value = '';
+      document.getElementById('msg-from').value = '';
+      document.getElementById('msg-to').value = '';
+      document.getElementById('msg-dir-seg').querySelectorAll('button').forEach(function (b, i) { b.classList.toggle('active', i === 0); });
+      state.messages.direction = '';
+      state.messages.q = '';
+      state.messages.from = '';
+      state.messages.to = '';
+      state.messages.botId = '';
+      var msgBotReset = document.getElementById('msg-bot');
+      if (msgBotReset) msgBotReset.value = '';
+      state.messages.page = 1;
+      loadMessages();
+    });
+    document.getElementById('msg-refresh').addEventListener('click', function () { readFilters(); loadMessages(); });
+
+    loadMessages();
+    var poll = setInterval(function () {
+      if (document.hidden || state.modal) return;
+      var active = document.activeElement;
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return;
+      loadMessages(true);
+    }, 6000);
+    registerCleanup(function () { clearInterval(poll); });
+  }
+
+  /* ---------------- 接入后端页 ---------------- */
+
+  async function renderIntegrationsPage() {
+    var view = viewEl();
+    view.innerHTML = loadingHTML();
+    var bots = [];
+    try {
+      var rb = await api('/api/admin/bots');
+      bots = rb.bots || [];
+    } catch (e) { bots = []; }
+    var qBot = parseInt(queryParam('bot') || '0', 10) || null;
+    if (qBot && state.integrations.botId !== qBot) {
+      state.integrations.botId = qBot;
+      state.integrations.sendkey = null;
+      state.integrations.extraSendKey = null;
+      state.integrations.webhookSecret = null;
+      state.integrations.lastToken = null;
+    }
+    if (!state.integrations.botId || !bots.some(function (b) { return b.id === state.integrations.botId; })) {
+      state.integrations.botId = bots.length ? bots[0].id : null;
+    }
+    var botId = state.integrations.botId || 0;
+    var botData, whData, tokData, delData, sendKeysData;
+    try {
+      var results = await Promise.all([
+        api(botId ? '/api/admin/bots/' + botId : '/api/admin/bot'),
+        api(webhookPath(botId, '')),
+        api('/api/admin/tokens'),
+        api('/api/admin/deliveries?limit=30'),
+        botId ? api(botPath(botId, '/sendkeys')) : Promise.resolve({ keys: [] })
+      ]);
+      botData = results[0].bot;
+      whData = results[1].webhook;
+      tokData = results[2].tokens || [];
+      delData = results[3].deliveries || [];
+      sendKeysData = results[4] || { keys: [] };
+    } catch (e) {
+      view.innerHTML = errorHTML(e.message);
+      return;
+    }
+    var botSelectHTML = '';
+    if (bots.length > 0) {
+      botSelectHTML = '<label class="small muted" for="int-bot-select" style="display:flex;align-items:center;gap:8px">当前机器人 <select class="select" id="int-bot-select">' +
+        bots.map(function (b) {
+          var sel = b.id === botId ? ' selected' : '';
+          return '<option value="' + b.id + '"' + sel + '>' + esc(b.name) + '（/' + esc(b.route_suffix) + '）</option>';
+        }).join('') + '</select></label>';
+    }
+    var base = location.origin;
+    var sendKey = state.integrations.sendkey;
+    var extraSendKey = state.integrations.extraSendKey;
+    var whSecret = state.integrations.webhookSecret;
+    var lastToken = state.integrations.lastToken;
+    var extraKeys = sendKeysData.keys || [];
+    var extraKeyRows = extraKeys.length === 0 ?
+      '<div class="empty-state" style="padding:20px"><p>还没有额外推送令牌。可以为不同脚本分别生成，单独撤销时不影响主 sendkey。</p></div>' :
+      '<div class="table-wrap"><table><thead><tr><th>名称</th><th>令牌提示</th><th>创建时间</th><th>最近使用</th><th></th></tr></thead><tbody>' +
+      extraKeys.map(function (k) {
+        return '<tr><td>' + esc(k.name) + '</td><td class="mono small">' + esc(k.key_hint || '—') + '</td>' +
+          '<td class="td-muted td-nowrap">' + esc(fmtShort(k.created_at)) + '</td><td class="td-muted td-nowrap">' + (k.last_used_at ? esc(fmtShort(k.last_used_at)) : '从未使用') + '</td>' +
+          '<td><button class="btn btn-danger btn-sm" type="button" data-del-sendkey="' + k.id + '" data-del-sendkey-name="' + esc(k.name) + '">撤销</button></td></tr>';
+      }).join('') + '</tbody></table></div>';
+    var extraKeyHTML =
+      '<div class="mt-16"><div class="field-label" style="margin-bottom:6px">额外推送令牌（仅向当前机器人发送）</div>' +
+      '<p class="hint">每个令牌都可以独立用于 <span class="mono">/api/v1/send</span> 或 <span class="mono">/api/admin/bot/send</span>，适合分配给不同脚本或服务；撤销后立即失效。</p>' +
+      (extraSendKey ? '<div class="secret-box"><div class="secret-label"><span>新的额外推送令牌（只显示这一次）</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(extraSendKey) + '">' + icon('copy', 13) + '复制</button></div><div class="secret-value">' + esc(extraSendKey) + '</div></div>' : '') +
+      (botId ? '<div class="copy-row mt-8"><input class="input" id="int-extra-key-name" placeholder="令牌名称，例如 监控脚本" maxlength="40"><button class="btn btn-soft" type="button" id="int-new-sendkey">' + icon('plus', 15) + '生成额外令牌</button></div>' + extraKeyRows : '<p class="hint">请先创建机器人后再生成额外推送令牌。</p>') +
+      '</div>';
+
+    var sendCurl = 'curl -s "' + botData.send_url + '?sendkey=' + (sendKey || '<你的 sendkey>') + '&msg=' + encodeURIComponent('来自脚本的推送') + '"';
+    var apiCurl = 'curl -s "' + base + '/api/v1/messages?after_id=0&limit=50&direction=in" \\\n  -H "Authorization: Bearer ' + (lastToken || '<你的读取 Token>') + '"';
+    var jsExample = "const res = await fetch('" + base + "/api/v1/messages?after_id=0&limit=50', {\n  headers: { Authorization: 'Bearer " + (lastToken || '<你的读取 Token>') + "' }\n});\nconst data = await res.json();\nfor (const msg of data.messages) {\n  console.log(msg.id, msg.from, msg.content);\n}";
+
+    var deliveriesHTML = delData.length === 0 ? '<div class="empty-state"><div class="empty-icon">' + icon('inbox', 22) + '</div><h3>还没有转发记录</h3><p>收到微信回复后，投递结果会显示在这里。</p></div>' :
+      '<div class="table-wrap"><table><thead><tr><th>时间</th><th>来自</th><th>消息</th><th>状态</th><th>尝试</th><th>结果</th><th></th></tr></thead><tbody>' +
+      delData.map(function (d) {
+        var badge = d.status === 'success' ? '<span class="badge ok">成功</span>' : d.status === 'failed' ? '<span class="badge err">失败</span>' : '<span class="badge warn">重试中</span>';
+        return '<tr><td class="td-muted td-nowrap">' + esc(fmtShort(d.created_at)) + '</td><td>' + esc(d.message_sender || '—') + '</td>' +
+          '<td><div class="cell-ellipsis" title="' + esc(d.message_content || '') + '">' + esc(d.message_content || '—') + '</div></td>' +
+          '<td>' + badge + '</td><td class="td-muted">' + d.attempts + ' 次</td>' +
+          '<td class="td-muted"><div class="cell-ellipsis" title="' + esc(d.last_error || '') + '">' + (d.status === 'success' ? 'HTTP ' + d.last_status_code : esc(d.last_error || '—')) + '</div></td>' +
+          '<td>' + (d.status === 'failed' ? '<button class="btn btn-ghost btn-sm" type="button" data-retry="' + d.id + '">重试</button>' : '') + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+
+    var tokenRows = tokData.length === 0 ? '<div class="empty-state" style="padding:24px"><p>还没有读取 Token。点「生成读取 Token」创建一个。</p></div>' :
+      '<div class="table-wrap"><table><thead><tr><th>名称</th><th>所属机器人</th><th>Token 提示</th><th>创建时间</th><th>最近使用</th><th></th></tr></thead><tbody>' +
+      tokData.map(function (t) {
+        var scope = t.bot_id > 0 ? esc(t.bot_name || ('机器人 #' + t.bot_id)) : '全部机器人';
+        return '<tr><td>' + esc(t.name) + '</td><td class="td-nowrap">' + scope + '</td><td class="mono small">' + esc(t.token_hint) + '</td><td class="td-muted td-nowrap">' + esc(fmtShort(t.created_at)) + '</td><td class="td-muted td-nowrap">' + (t.last_used_at ? esc(fmtShort(t.last_used_at)) : '—') + '</td>' +
+          '<td><button class="btn btn-danger btn-sm" type="button" data-revoke="' + t.id + '">撤销</button></td></tr>';
+      }).join('') + '</tbody></table></div>';
+
+    view.innerHTML =
+      '<div class="page-head"><div><h1>接入后端</h1><p>推送地址、实时转发和拉取 API 都在这里管理。所有密钥只显示一次，请及时复制保存。</p></div>' +
+      '<div class="flex gap-8 wrap">' + botSelectHTML + '</div></div>' +
+
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">1. 推送到微信（脚本 → 机器人）</h3><p class="card-sub">兼容 WeComchan 的调用方式：GET 或 POST 都可以，支持 query、JSON、表单参数。</p></div></div>' +
+      '<div class="field"><label>推送地址</label><div class="copy-row"><input class="input mono" readonly value="' + esc(botData.send_url) + '"><button class="btn btn-ghost" type="button" data-copy="' + esc(botData.send_url) + '">' + icon('copy', 15) + '复制</button></div></div>' +
+      '<div class="field"><label>推送口令 sendkey</label><div class="copy-row"><input class="input mono" readonly value="' + esc(botData.sendkey_hint || '还没有生成，点右侧按钮生成') + '"><button class="btn btn-primary" type="button" id="int-regen-sendkey">' + icon('key', 15) + '生成 / 重置 sendkey</button></div>' +
+      '<p class="hint">明文只在生成时显示一次；如果忘了，重新生成后更新脚本里的 sendkey 即可。</p></div>' +
+      (sendKey ? '<div class="secret-box"><div class="secret-label"><span>新的 sendkey（只显示这一次）</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(sendKey) + '">' + icon('copy', 13) + '复制</button></div><div class="secret-value">' + esc(sendKey) + '</div></div>' : '') +
+      '<div class="code-block with-copy"><button class="code-copy" type="button" data-copy="' + esc(sendCurl) + '">复制</button>' + esc(sendCurl) + '</div>' +
+      '<p class="hint">支持参数：<span class="mono">sendkey</span>、<span class="mono">msg</span>、<span class="mono">msg_type=text|markdown|image|textcard</span>、可选 <span class="mono">touser / toparty / totag</span>；图片可传 <span class="mono">image_base64</span> 或 <span class="mono">image_url</span>；链接卡片可传 <span class="mono">title / description / url / btntxt</span>。也可以 POST JSON 到 <span class="mono">' + esc(base) + '/api/v1/send</span>，带 <span class="mono">Authorization: Bearer &lt;sendkey&gt;</span>。</p>' +
+      extraKeyHTML + '</div>' +
+
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">2. 接收微信回复 → 实时转发到你的后端</h3><p class="card-sub">配置后，每条微信回复都会带 HMAC-SHA256 签名 POST 到下面的地址；失败会按 1s / 5s / 25s 重试 3 次。</p></div></div>' +
+      '<div class="field"><label for="int-wh-url">后端接收地址</label><input class="input mono" id="int-wh-url" placeholder="https://your-backend.example.com/wecom/notify" value="' + esc(whData.url || '') + '"></div>' +
+      '<div class="form-actions"><label class="switch"><input type="checkbox" id="int-wh-enabled" ' + (whData.enabled ? 'checked' : '') + '><span class="switch-track"></span><span>启用实时转发</span></label>' +
+      '<button class="btn btn-primary" type="button" id="int-save-wh">保存转发配置</button>' +
+      '<button class="btn btn-ghost" type="button" id="int-regen-wh-secret">' + icon('refresh', 15) + '重新生成签名密钥</button>' +
+      '<button class="btn btn-ghost" type="button" id="int-test-wh"' + (whData.has_secret && whData.url ? '' : ' disabled') + '>' + icon('send', 15) + '发送测试事件</button>' +
+      (whData.has_secret ? '<span class="badge ok">签名密钥已配置</span>' : '<span class="badge warn">还没有签名密钥</span>') + '</div>' +
+      (whSecret ? '<div class="secret-box"><div class="secret-label"><span>签名密钥（只显示这一次，请复制到后端）</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(whSecret) + '">' + icon('copy', 13) + '复制</button></div><div class="secret-value">' + esc(whSecret) + '</div></div>' : '') +
+      '<div id="int-wh-result" class="mt-12"></div>' +
+      '<div class="callout mt-12">' + icon('info', 17) + '<div>请求头：<span class="mono">X-Wecom-Notice-Timestamp</span>、<span class="mono">X-Wecom-Notice-Signature: sha256=…</span>、<span class="mono">X-Wecom-Event</span>；签名公式：<span class="mono">HMAC_SHA256(secret, timestamp + "." + 原始请求体)</span>。</div></div>' +
+      '<hr class="divider"><div class="card-head" style="margin-bottom:10px"><div><h3 class="card-title">最近投递记录</h3><p class="card-sub">失败的消息不会丢，消息本体始终保存在「消息记录」里。</p></div><button class="btn btn-ghost btn-sm" type="button" id="int-refresh">' + icon('refresh', 14) + '刷新</button></div>' +
+      deliveriesHTML + '</div>' +
+
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">3. 后端拉取消息 API</h3><p class="card-sub">使用只读 Token 按游标拉取，适合没有公网地址的后端程序。新生成的 Token 仅限读取当前选中机器人「' + esc(botData.name) + '」。</p></div>' +
+      '<button class="btn btn-primary btn-sm" type="button" id="int-new-token">' + icon('plus', 15) + '生成读取 Token</button></div>' +
+      (lastToken ? '<div class="secret-box"><div class="secret-label"><span>新的读取 Token（只显示这一次）</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(lastToken) + '">' + icon('copy', 13) + '复制</button></div><div class="secret-value">' + esc(lastToken) + '</div></div>' : '') +
+      tokenRows +
+      '<div class="mt-16"><div class="field-label" style="margin-bottom:6px">接口说明</div><div class="code-block with-copy"><button class="code-copy" type="button" data-copy="' + esc(apiCurl) + '">复制</button>' + esc(apiCurl) + '</div>' +
+      '<p class="hint">参数：<span class="mono">after_id</span>（上次返回的 next_after_id，首次传 0 或不传）、<span class="mono">limit</span>（默认 50，最大 200）、<span class="mono">direction</span>（in / out）、<span class="mono">bot</span>（按机器人路由过滤，仅作用于全部机器人 Token）。返回 <span class="mono">messages</span>（每条带 <span class="mono">bot_id / bot_route / bot_name</span>）、<span class="mono">next_after_id</span>、<span class="mono">has_more</span>。</p>' +
+      '<div class="code-block with-copy"><button class="code-copy" type="button" data-copy="' + esc(jsExample) + '">复制</button>' + esc(jsExample) + '</div></div></div>';
+
+    // 事件绑定
+    var intBotSelect = document.getElementById('int-bot-select');
+    if (intBotSelect) {
+      intBotSelect.addEventListener('change', function () {
+        state.integrations.botId = Number(intBotSelect.value);
+        state.integrations.sendkey = null;
+        state.integrations.extraSendKey = null;
+        state.integrations.webhookSecret = null;
+        state.integrations.lastToken = null;
+        renderIntegrationsPage();
+      });
+    }
+    var regen = document.getElementById('int-regen-sendkey');
+    regen.addEventListener('click', async function () {
+      var ok = await confirmDialog({ title: '生成新的 sendkey？', message: '旧 sendkey 会立即失效，你现有的推送脚本需要更新成新的 sendkey。', confirmText: '生成' });
+      if (!ok) return;
+      try {
+        var res = await api(botPath(botId, '/regenerate-sendkey'), { method: 'POST' });
+        state.integrations.sendkey = res.sendkey;
+        renderIntegrationsPage();
+        toast('已生成新的 sendkey', 'ok');
+      } catch (e) { toast(e.message, 'err'); }
+    });
+    var newSendKeyBtn = document.getElementById('int-new-sendkey');
+    if (newSendKeyBtn) {
+      newSendKeyBtn.addEventListener('click', async function () {
+        var nameInput = document.getElementById('int-extra-key-name');
+        var name = nameInput ? nameInput.value.trim() : '';
+        newSendKeyBtn.disabled = true;
+        try {
+          var res = await api(botPath(botId, '/sendkeys'), { method: 'POST', body: { name: name || '推送令牌' } });
+          state.integrations.extraSendKey = res.sendkey;
+          renderIntegrationsPage();
+          toast('已生成额外推送令牌', 'ok');
+        } catch (e) { toast(e.message, 'err'); newSendKeyBtn.disabled = false; }
+      });
+    }
+    view.querySelectorAll('[data-del-sendkey]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var keyName = btn.getAttribute('data-del-sendkey-name') || '该令牌';
+        var ok = await confirmDialog({ title: '撤销这个推送令牌？', message: '撤销后，使用「' + keyName + '」的程序会立刻收到 401，且无法恢复明文；如仍需使用请重新生成。', confirmText: '撤销', danger: true });
+        if (!ok) return;
+        try {
+          await api('/api/admin/sendkeys/' + btn.getAttribute('data-del-sendkey'), { method: 'DELETE' });
+          state.integrations.extraSendKey = null;
+          renderIntegrationsPage();
+          toast('推送令牌已撤销', 'ok');
+        } catch (e) { toast(e.message, 'err'); }
+      });
+    });
+    document.getElementById('int-save-wh').addEventListener('click', async function () {
+      var url = document.getElementById('int-wh-url').value.trim();
+      var enabled = document.getElementById('int-wh-enabled').checked;
+      if (enabled && !url) { toast('启用转发前请先填写后端接收地址', 'err'); return; }
+      try {
+        var res = await api(webhookPath(botId, ''), { method: 'PUT', body: { url: url, enabled: enabled } });
+        if (res.secret) state.integrations.webhookSecret = res.secret;
+        renderIntegrationsPage();
+        toast('转发配置已保存', 'ok');
+      } catch (e) { toast(e.message, 'err'); }
+    });
+    document.getElementById('int-regen-wh-secret').addEventListener('click', async function () {
+      var ok = await confirmDialog({ title: '重新生成签名密钥？', message: '旧密钥会立即失效，你的后端程序需要同步更新签名校验使用的密钥。', confirmText: '重新生成' });
+      if (!ok) return;
+      try {
+        var url = document.getElementById('int-wh-url').value.trim();
+        var enabled = document.getElementById('int-wh-enabled').checked;
+        var res = await api(webhookPath(botId, ''), { method: 'PUT', body: { url: url, enabled: enabled, generate_secret: true } });
+        if (res.secret) state.integrations.webhookSecret = res.secret;
+        renderIntegrationsPage();
+        toast('已生成新的签名密钥', 'ok');
+      } catch (e) { toast(e.message, 'err'); }
+    });
+    var testWh = document.getElementById('int-test-wh');
+    testWh.addEventListener('click', async function () {
+      testWh.disabled = true;
+      testWh.textContent = '发送中…';
+      try {
+        var res = await api(webhookPath(botId, '/test'), { method: 'POST' });
+        document.getElementById('int-wh-result').innerHTML = res.ok ?
+          '<div class="callout ok">' + icon('check', 17) + '<div>' + esc(res.message || '测试事件已送达') + ' · 响应：' + esc(res.response || '(空)') + '</div></div>' :
+          '<div class="callout err">' + icon('warning', 17) + '<div>发送失败：' + esc(res.error || '未知错误') + (res.status_code ? '（HTTP ' + res.status_code + '）' : '') + '</div></div>';
+      } catch (e) { toast(e.message, 'err'); }
+      finally { testWh.disabled = false; testWh.innerHTML = icon('send', 15) + '发送测试事件'; }
+    });
+    document.getElementById('int-refresh').addEventListener('click', function () { renderIntegrationsPage(); });
+    view.querySelectorAll('[data-retry]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        btn.disabled = true;
+        try {
+          await api('/api/admin/deliveries/' + btn.getAttribute('data-retry') + '/retry', { method: 'POST' });
+          toast('已发起重新转发', 'ok');
+          setTimeout(function () { renderIntegrationsPage(); }, 600);
+        } catch (e) { toast(e.message, 'err'); btn.disabled = false; }
+      });
+    });
+    document.getElementById('int-new-token').addEventListener('click', async function () {
+      try {
+        var res = await api('/api/admin/tokens', { method: 'POST', body: { name: '后端读取', bot_id: botId } });
+        state.integrations.lastToken = res.token;
+        renderIntegrationsPage();
+        toast('已生成读取 Token', 'ok');
+      } catch (e) { toast(e.message, 'err'); }
+    });
+    view.querySelectorAll('[data-revoke]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var ok = await confirmDialog({ title: '撤销这个 Token？', message: '撤销后，使用这个 Token 的后端程序会立刻收到 401，需要换用新 Token。', confirmText: '撤销', danger: true });
+        if (!ok) return;
+        try {
+          await api('/api/admin/tokens/' + btn.getAttribute('data-revoke'), { method: 'DELETE' });
+          renderIntegrationsPage();
+          toast('Token 已撤销', 'ok');
+        } catch (e) { toast(e.message, 'err'); }
+      });
+    });
+  }
+
+  /* ---------------- 机器人管理页 ---------------- */
+
+  async function renderBotsPage() {
+    var view = viewEl();
+    view.innerHTML = loadingHTML();
+    var bots = [];
+    try {
+      var res = await api('/api/admin/bots');
+      bots = res.bots || [];
+    } catch (e) {
+      view.innerHTML = errorHTML(e.message);
+      return;
+    }
+    var cards = bots.map(function (b) {
+      var badges = '';
+      badges += b.enabled ? '<span class="badge ok"><span class="dot"></span>启用中</span>' : '<span class="badge err">已停用</span>';
+      if (b.is_default) badges += '<span class="badge accent">默认</span>';
+      var readiness = '';
+      readiness += b.configured ? '<span class="badge ok">凭据已配置</span>' : '<span class="badge warn">凭据未配置</span>';
+      readiness += b.callback_ready ? '<span class="badge ok">回调凭据已生成</span>' : '<span class="badge">回调未配置</span>';
+      readiness += b.webhook_configured ? '<span class="badge ok">转发已配置</span>' : '<span class="badge">转发未配置</span>';
+      readiness += b.captcha_extract_enabled !== false ? '<span class="badge ok">验证码提取</span>' : '<span class="badge">验证码提取已关</span>';
+      var verifyLine = '';
+      if (b.token_verified_at) verifyLine += '<span>凭据已验证 ' + esc(fmtShort(b.token_verified_at)) + '</span>';
+      if (b.callback_verified_at) verifyLine += '<span>回调已验证 ' + esc(fmtShort(b.callback_verified_at)) + '</span>';
+      if (b.test_sent_at) verifyLine += '<span>最近测试 ' + esc(fmtShort(b.test_sent_at)) + '</span>';
+      var deleteDisabled = bots.length <= 1 ? ' disabled title="至少需要保留一个机器人"' : '';
+      return '<div class="card bot-card" data-bot-card="' + b.id + '">' +
+        '<div class="bot-card-head"><div><div class="bot-card-title">' + esc(b.name) + '</div>' +
+        '<div class="bot-card-route mono small">推送 /' + esc(b.route_suffix) + ' · 回调 /' + esc(b.route_suffix) + '/callback</div></div>' +
+        '<div class="flex gap-8 wrap">' + badges + '</div></div>' +
+        '<div class="tag-list">' + readiness + '</div>' +
+        '<div class="bot-stats"><span>' + icon('inbox', 13) + ' 消息 ' + (b.message_count || 0) + '</span><span>' + icon('wizard', 13) + ' 自动回复规则 ' + (b.keyword_count || 0) + '</span></div>' +
+        (verifyLine ? '<div class="bot-verify small muted">' + verifyLine + '</div>' : '') +
+        '<div class="bot-card-actions">' +
+        '<a class="btn btn-primary btn-sm" href="/setup-wizard?bot=' + b.id + '" data-link>配置向导</a>' +
+        '<a class="btn btn-ghost btn-sm" href="/send?bot=' + b.id + '" data-link>发送消息</a>' +
+        '<a class="btn btn-ghost btn-sm" href="/messages?bot=' + b.id + '" data-link>查看消息</a>' +
+        '<a class="btn btn-ghost btn-sm" href="/integrations?bot=' + b.id + '" data-link>接入后端</a>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-bot-edit="' + b.id + '">编辑</button>' +
+        '<button class="btn btn-danger btn-sm" type="button" data-bot-delete="' + b.id + '"' + deleteDisabled + '>删除</button>' +
+        '</div></div>';
+    }).join('');
+    view.innerHTML =
+      '<div class="page-head"><div><h1>机器人</h1><p>每个机器人对应一个企业微信自建应用，拥有独立凭据、回调地址、sendkey 与自动回复规则。</p></div>' +
+      '<button class="btn btn-primary" type="button" id="bots-add">' + icon('plus', 16) + '添加机器人</button></div>' +
+      (bots.length === 0 ? '<div class="card"><div class="empty-state"><div class="empty-icon">' + icon('chat', 22) + '</div><h3>还没有机器人</h3><p>点击右上角「添加机器人」创建一个。</p></div></div>' : '<div class="bot-grid">' + cards + '</div>');
+
+    document.getElementById('bots-add').addEventListener('click', function () { openBotModal(null); });
+    view.querySelectorAll('[data-bot-edit]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var id = Number(btn.getAttribute('data-bot-edit'));
+        var target = bots.find(function (x) { return x.id === id; });
+        if (target) openBotModal(target);
+      });
+    });
+    view.querySelectorAll('[data-bot-delete]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var id = Number(btn.getAttribute('data-bot-delete'));
+        var target = bots.find(function (x) { return x.id === id; });
+        if (!target) return;
+        var ok = await confirmDialog({
+          title: '删除机器人 ' + target.name + '？',
+          message: '删除后该机器人会立即停用，不能再发送或接收消息；历史消息、投递记录与关键词规则仍会保留但不再生效，推送路径也不会被复用。',
+          confirmText: '删除机器人',
+          danger: true
+        });
+        if (!ok) return;
+        try {
+          await api('/api/admin/bots/' + id, { method: 'DELETE' });
+          toast('机器人已删除', 'ok');
+          state.messages.botId = '';
+          renderBotsPage();
+        } catch (e) { toast(e.message, 'err'); }
+      });
+    });
+  }
+
+  function openBotModal(bot) {
+    var isEdit = !!bot;
+    var b = bot || { name: '', route_suffix: '', corpid: '', agentid: '', touser: '@all', toparty: '', totag: '', enabled: true };
+    openModal({
+      title: isEdit ? '编辑机器人 · ' + b.name : '添加机器人',
+      wide: true,
+      bodyHtml:
+        '<div class="form-grid"><div class="field"><label for="bot-name">机器人名称</label><input class="input" id="bot-name" maxlength="40" placeholder="例如：运维通知" value="' + esc(b.name) + '"></div>' +
+        '<div class="field"><label for="bot-route">推送路径后缀</label><input class="input mono" id="bot-route" maxlength="32" placeholder="例如 ops" value="' + esc(b.route_suffix) + '"><p class="hint">推送地址 /&lt;后缀&gt;，回调地址 /&lt;后缀&gt;/callback，不能与页面或其他机器人重复。</p></div></div>' +
+        '<div class="form-grid"><div class="field"><label for="bot-corpid">企业 ID（corpid）</label><input class="input mono" id="bot-corpid" autocomplete="off" placeholder="ww 或 wx 开头" value="' + esc(b.corpid) + '"></div>' +
+        '<div class="field"><label for="bot-agentid">AgentId</label><input class="input mono" id="bot-agentid" inputmode="numeric" placeholder="例如 1000002" value="' + esc(b.agentid || '') + '"></div></div>' +
+        '<div class="field"><label for="bot-secret">应用 Secret</label><input class="input mono" id="bot-secret" type="password" autocomplete="off" placeholder="' + (isEdit && b.has_secret ? '已保存，留空表示不修改' : '粘贴应用的 Secret（也可以稍后在向导里填写）') + '"></div>' +
+        '<div class="form-grid"><div class="field"><label for="bot-touser">默认成员接收对象</label><input class="input mono" id="bot-touser" placeholder="@all" value="' + esc(b.touser || '') + '"></div>' +
+        '<div class="field"><label for="bot-toparty">默认部门 ID（可选）</label><input class="input mono" id="bot-toparty" placeholder="多个用逗号或竖线分隔" value="' + esc(b.toparty || '') + '"></div></div>' +
+        '<div class="field" style="max-width:260px"><label for="bot-totag">默认标签 ID（可选）</label><input class="input mono" id="bot-totag" placeholder="多个用逗号或竖线分隔" value="' + esc(b.totag || '') + '"></div>' +
+        '<div class="field"><label class="switch"><input type="checkbox" id="bot-enabled"' + (b.enabled ? ' checked' : '') + '><span class="switch-track"></span><span>启用这个机器人</span></label></div>' +
+        '<div class="field"><label class="switch"><input type="checkbox" id="bot-captcha"' + (b.captcha_extract_enabled !== false ? ' checked' : '') + '><span class="switch-track"></span><span>自动提取验证码并重排（推荐）</span></label>' +
+        '<p class="hint">开启后，发往微信的文本 / Markdown 消息若识别到验证码，会自动改为纯文本并把验证码放到最前，空两行后显示短信原文，方便直接复制验证码；关闭后保持原内容与格式。</p></div>' +
+        '<p class="hint">保存后可在「配置向导」里逐步验证凭据、生成回调 Token / EncodingAESKey、配置转发与 sendkey。</p>' +
+        '<div class="form-error" id="bot-modal-error" role="alert"><span id="bot-modal-error-text"></span></div>',
+      footerHtml: '<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="button" id="bot-modal-submit">' + (isEdit ? '保存修改' : '创建机器人') + '</button>'
+    });
+    document.getElementById('bot-modal-submit').addEventListener('click', async function () {
+      var btn = this;
+      var errBox = document.getElementById('bot-modal-error');
+      var errText = document.getElementById('bot-modal-error-text');
+      errBox.classList.remove('show');
+      var payload = {
+        name: document.getElementById('bot-name').value.trim(),
+        route_suffix: document.getElementById('bot-route').value.trim().toLowerCase(),
+        corpid: document.getElementById('bot-corpid').value.trim(),
+        agentid: Number(document.getElementById('bot-agentid').value.trim() || 0),
+        touser: document.getElementById('bot-touser').value.trim(),
+        toparty: document.getElementById('bot-toparty').value.trim(),
+        totag: document.getElementById('bot-totag').value.trim(),
+        enabled: document.getElementById('bot-enabled').checked,
+        captcha_extract_enabled: document.getElementById('bot-captcha').checked
+      };
+      var secret = document.getElementById('bot-secret').value.trim();
+      if (secret) payload.corpsecret = secret;
+      if (!payload.route_suffix) {
+        errText.textContent = '请填写推送路径后缀';
+        errBox.classList.add('show');
+        return;
+      }
+      btn.disabled = true;
+      try {
+        if (isEdit) {
+          await api('/api/admin/bots/' + b.id, { method: 'PUT', body: payload });
+          toast('机器人已更新', 'ok');
+        } else {
+          await api('/api/admin/bots', { method: 'POST', body: payload });
+          toast('机器人已创建', 'ok');
+        }
+        closeModal();
+        renderBotsPage();
+      } catch (e) {
+        errText.textContent = e.message;
+        errBox.classList.add('show');
+        btn.disabled = false;
+      }
+    });
+  }
+
+  /* ---------------- 自动回复页 ---------------- */
+
+  var MATCH_TYPE_LABELS = { exact: '精确匹配', contains: '包含匹配', prefix: '前缀匹配', regex: '正则匹配', all: '任意消息' };
+  var REPLY_TYPE_LABELS = { text: '文本', markdown: 'Markdown', textcard: '链接卡片' };
+  var TRIGGER_TYPE_LABELS = { text: '仅文本消息', image: '仅图片消息', any: '文本或图片' };
+
+  // renderRuleTestResult 渲染规则命中测试结果（命中规则、捕获组、正则命中与实际发送预览）。
+  // 参数：box 为结果容器元素；res 为测试接口返回的数据。
+  // 返回值：无。
+  function renderRuleTestResult(box, res) {
+    if (!res || !res.matched || !res.rule) {
+      box.innerHTML = '<div class="callout">' + icon('info', 17) + '<div>没有命中任何启用中的规则。</div></div>';
+      return;
+    }
+    var rule = res.rule;
+    var reply = res.reply || { type: rule.reply_type, content: rule.reply_content };
+    var parts = [];
+    if (rule.match_type === 'regex' && res.regex_hits && res.regex_hits.length) {
+      var hits = res.regex_hits.map(function (h, i) { return (h ? '✓ ' : '✗ ') + (rule.keywords[i] || ''); });
+      parts.push('<div class="small muted">正则命中：' + esc(hits.join('　')) + '</div>');
+    }
+    if (rule.match_type === 'regex' && res.captures && res.captures.length) {
+      var capText = res.captures.map(function (c, i) { return '{{match' + (i + 1) + '}}=' + (c || '（空）'); }).join('　');
+      parts.push('<div class="small muted">捕获组：' + esc(capText) + '</div>');
+    }
+    if (res.match0) parts.push('<div class="small muted">命中内容：' + esc(res.match0) + '</div>');
+    var previewBody = '';
+    if (reply.type === 'textcard') {
+      previewBody = '[链接卡片] ' + (reply.title || '') + '\n' + (reply.description || '') + '\n' + (reply.url || '') + '\n按钮：' + (reply.btntxt || '详情');
+    } else {
+      previewBody = reply.content || '';
+    }
+    var bodyHtml = '<div class="secret-box mt-8" style="margin-bottom:0"><div class="secret-value pre-wrap" style="font-family:var(--font)">' + esc(previewBody) + '</div></div>';
+    if (res.final) {
+      bodyHtml = '<div class="small muted" style="margin-top:8px">实际发送（' + esc(res.final.msg_type) + (res.final.captcha_extracted ? ' · 已提取验证码' : '') + '）：</div>' +
+        '<div class="secret-box mt-8" style="margin-bottom:0"><div class="secret-value pre-wrap" style="font-family:var(--font)">' + esc(res.final.content || previewBody) + '</div></div>';
+    }
+    box.innerHTML = '<div class="callout ok">' + icon('check', 17) + '<div><strong>命中规则「' + esc(rule.name) + '」</strong>（' + esc(MATCH_TYPE_LABELS[rule.match_type] || rule.match_type) + ' · ' + esc(REPLY_TYPE_LABELS[reply.type] || reply.type) + '）' +
+      (parts.length ? '<div class="mt-8">' + parts.join('') + '</div>' : '') + bodyHtml + '</div></div>';
+  }
+
+  async function renderAutoReplyPage() {
+    var view = viewEl();
+    view.innerHTML = loadingHTML();
+    var bots = [];
+    try {
+      var rb = await api('/api/admin/bots');
+      bots = rb.bots || [];
+    } catch (e) {
+      view.innerHTML = errorHTML(e.message);
+      return;
+    }
+    if (bots.length === 0) {
+      view.innerHTML = errorHTML('还没有可用机器人，请先在「机器人」页面创建');
+      return;
+    }
+    var qBot = parseInt(queryParam('bot') || '0', 10) || null;
+    if (qBot) state.autoReply.botId = qBot;
+    var bot = bots.find(function (b) { return b.id === state.autoReply.botId; }) || bots[0];
+    state.autoReply.botId = bot.id;
+    var rules = [];
+    var settings = { enabled: true, quiet_start: '', quiet_end: '', max_replies_per_hour_per_sender: 20 };
+    try {
+      var rr = await api('/api/admin/bots/' + bot.id + '/keywords');
+      rules = rr.rules || [];
+      var rs = await api('/api/admin/bots/' + bot.id + '/auto-reply-settings');
+      if (rs.settings) settings = rs.settings;
+    } catch (e) {
+      view.innerHTML = errorHTML(e.message);
+      return;
+    }
+    var botSelect = '<label class="small muted" for="ar-bot-select" style="display:flex;align-items:center;gap:8px">机器人 <select class="select" id="ar-bot-select">' +
+      bots.map(function (b) {
+        return '<option value="' + b.id + '"' + (b.id === bot.id ? ' selected' : '') + '>' + esc(b.name) + '（/' + esc(b.route_suffix) + '）</option>';
+      }).join('') + '</select></label>';
+
+    var settingsHTML = '<div class="card"><div class="card-head"><div><h3 class="card-title">自动回复设置</h3><p class="card-sub">仅对当前机器人生效；静默时段内不自动回复但消息仍会存档并转发，单人上限填 0 表示不限制。</p></div></div>' +
+      '<div class="form-grid">' +
+      '<div class="field"><label>总开关</label><label class="switch"><input type="checkbox" id="ar-enabled"' + (settings.enabled ? ' checked' : '') + '><span class="switch-track"></span><span>启用自动回复</span></label></div>' +
+      '<div class="field"><label for="ar-max">单个发送者每小时最多回复条数（0 表示不限制）</label><input class="input mono" id="ar-max" inputmode="numeric" value="' + esc(settings.max_replies_per_hour_per_sender) + '"></div></div>' +
+      '<div class="form-grid">' +
+      '<div class="field"><label for="ar-quiet-start">静默开始时间（可选，HH:MM）</label><input class="input mono" id="ar-quiet-start" placeholder="例如 23:00" value="' + esc(settings.quiet_start || '') + '"></div>' +
+      '<div class="field"><label for="ar-quiet-end">静默结束时间（可选，HH:MM）</label><input class="input mono" id="ar-quiet-end" placeholder="例如 07:00" value="' + esc(settings.quiet_end || '') + '"></div></div>' +
+      '<div class="form-actions"><button class="btn btn-soft" type="button" id="ar-save-settings">保存设置</button></div></div>';
+
+    var rulesHTML;
+    if (rules.length === 0) {
+      rulesHTML = '<div class="empty-state"><div class="empty-icon">' + icon('wizard', 22) + '</div><h3>还没有自动回复规则</h3><p>添加规则后，收到匹配的微信消息就会自动回复；默认情况下消息仍会照常存档并转发到你的后端。</p></div>';
+    } else {
+      var rows = rules.map(function (r, idx) {
+        var kws = '';
+        if (r.match_type === 'all') {
+          kws = '<span class="tag-chip">任意消息</span>';
+        } else {
+          kws = (r.keywords || []).map(function (k) { return '<span class="tag-chip">' + esc(k) + '</span>'; }).join('');
+        }
+        var replySummary = '';
+        if (r.reply_type === 'textcard') {
+          replySummary = r.reply_title || '';
+        } else {
+          replySummary = r.reply_content || '';
+        }
+        if (replySummary.length > 48) replySummary = replySummary.slice(0, 48) + '…';
+        var statHTML = '<div class="small">命中 ' + (r.hit_count || 0) + ' 次</div>';
+        if (r.last_hit_at) statHTML += '<div class="small muted">' + esc(fmtShort(r.last_hit_at)) + '</div>';
+        if (r.last_reply_status === 'failed') statHTML += '<div class="small" style="color:var(--danger)">最近失败</div>';
+        else if (r.last_reply_status === 'sent') statHTML += '<div class="small" style="color:var(--ok)">最近成功</div>';
+        if (r.last_error) statHTML += '<div class="cell-ellipsis small muted" title="' + esc(r.last_error) + '">' + esc(r.last_error) + '</div>';
+        var meta = esc(MATCH_TYPE_LABELS[r.match_type] || r.match_type) + ' · ' + esc(TRIGGER_TYPE_LABELS[r.trigger_type || 'text'] || r.trigger_type || 'text');
+        if (r.match_type !== 'regex' && r.match_type !== 'all') meta += r.case_insensitive ? ' · 忽略大小写' : ' · 区分大小写';
+        if (r.forward_webhook === false) meta += ' · <span style="color:var(--danger)">不转发后端</span>';
+        var moveBtns = '<button class="btn btn-ghost btn-sm" type="button" data-rule-move-up="' + idx + '"' + (idx === 0 ? ' disabled' : '') + ' title="上移">↑</button>' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-rule-move-down="' + idx + '"' + (idx === rules.length - 1 ? ' disabled' : '') + ' title="下移">↓</button>';
+        return '<tr>' +
+          '<td class="td-nowrap"><span class="badge">' + esc(r.priority) + '</span><div class="mt-8" style="display:flex;gap:4px">' + moveBtns + '</div></td>' +
+          '<td><label class="switch"><input type="checkbox" data-rule-toggle="' + r.id + '"' + (r.enabled ? ' checked' : '') + '><span class="switch-track"></span></label></td>' +
+          '<td><strong>' + esc(r.name) + '</strong><div class="small muted">' + meta + '</div></td>' +
+          '<td><div class="tag-list">' + kws + '</div></td>' +
+          '<td><div class="small muted">' + esc(REPLY_TYPE_LABELS[r.reply_type] || r.reply_type) + '</div><div class="cell-ellipsis rule-reply" title="' + esc(replySummary) + '">' + esc(replySummary) + '</div></td>' +
+          '<td>' + statHTML + '</td>' +
+          '<td class="td-muted td-nowrap">' + esc(r.cooldown_sec) + ' 秒</td>' +
+          '<td class="td-nowrap"><button class="btn btn-ghost btn-sm" type="button" data-rule-edit="' + r.id + '">编辑</button> ' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-rule-dup="' + r.id + '">复制</button> ' +
+          '<button class="btn btn-danger btn-sm" type="button" data-rule-delete="' + r.id + '">删除</button></td>' +
+          '</tr>';
+      }).join('');
+      rulesHTML = '<div class="table-wrap"><table><thead><tr><th>优先级</th><th>启用</th><th>规则</th><th>关键词 / 表达式</th><th>回复</th><th>命中统计</th><th>冷却</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    }
+
+    var testMsgType = state.autoReply.testMsgType || 'text';
+    view.innerHTML =
+      '<div class="page-head"><div><h1>自动回复</h1><p>收到微信消息后按规则自动回复。支持关键词、正则与任意消息匹配，回复内容可使用模板变量；默认仍会存档并转发到后端 webhook（可在规则中关闭转发）。</p></div>' +
+      '<div class="flex gap-8 wrap">' + botSelect +
+      '<button class="btn btn-primary" type="button" id="ar-add">' + icon('plus', 16) + '添加规则</button></div></div>' +
+      settingsHTML +
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">命中测试</h3><p class="card-sub">输入一条文本或模拟图片消息，看看会命中哪条规则（不会真的发送消息，也不影响冷却与统计）。</p></div></div>' +
+      '<div class="copy-row"><select class="select" id="ar-test-msgtype" style="max-width:130px"><option value="text"' + (testMsgType === 'text' ? ' selected' : '') + '>文本消息</option><option value="image"' + (testMsgType === 'image' ? ' selected' : '') + '>图片消息</option></select>' +
+      '<input class="input" id="ar-test-text" placeholder="例如：帮助" value="' + esc(state.autoReply.testText || '') + '"><button class="btn btn-soft" type="button" id="ar-test-btn">测试匹配</button></div>' +
+      '<p class="hint">提示：推送到微信端时不支持显示 Markdown（会提示消息格式不支持），回复建议使用纯文本与换行、空行排版；含验证码的回复会自动提取验证码并以纯文本重排。</p>' +
+      '<div id="ar-test-result" class="mt-12"></div></div>' +
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">规则列表</h3><p class="card-sub">优先级数字越小越先匹配，首条命中即停止；同一发送者在冷却时间内重复命中同一规则只回复一次。</p></div>' +
+      '<span class="badge">共 ' + rules.length + ' 条</span></div>' + rulesHTML + '</div>';
+
+    var sel = document.getElementById('ar-bot-select');
+    if (sel) {
+      sel.addEventListener('change', function () {
+        state.autoReply.botId = Number(sel.value);
+        renderAutoReplyPage();
+      });
+    }
+    document.getElementById('ar-save-settings').addEventListener('click', async function () {
+      var btn = this;
+      var maxVal = Number(document.getElementById('ar-max').value.trim());
+      if (document.getElementById('ar-max').value.trim() === '' || isNaN(maxVal) || maxVal < 0 || maxVal > 1000) {
+        toast('单人每小时上限应为 0～1000 的整数（0 表示不限制）', 'warn');
+        return;
+      }
+      btn.disabled = true;
+      try {
+        await api('/api/admin/bots/' + bot.id + '/auto-reply-settings', {
+          method: 'PUT',
+          body: {
+            enabled: document.getElementById('ar-enabled').checked,
+            quiet_start: document.getElementById('ar-quiet-start').value.trim(),
+            quiet_end: document.getElementById('ar-quiet-end').value.trim(),
+            max_replies_per_hour_per_sender: maxVal
+          }
+        });
+        toast('自动回复设置已保存', 'ok');
+        renderAutoReplyPage();
+      } catch (e) { toast(e.message, 'err'); btn.disabled = false; }
+    });
+    document.getElementById('ar-add').addEventListener('click', function () { openRuleModal(bot.id, null); });
+    var testInput = document.getElementById('ar-test-text');
+    var testMsgTypeEl = document.getElementById('ar-test-msgtype');
+    var testBtn = document.getElementById('ar-test-btn');
+    testBtn.addEventListener('click', async function () {
+      var msgTypeVal = testMsgTypeEl.value;
+      var text = testInput.value.trim();
+      if (!text && msgTypeVal !== 'image') { toast('请先输入要测试的文本', 'warn'); return; }
+      state.autoReply.testText = testInput.value;
+      state.autoReply.testMsgType = msgTypeVal;
+      testBtn.disabled = true;
+      try {
+        var res = await api('/api/admin/bots/' + bot.id + '/keywords/test', { method: 'POST', body: { text: text, msg_type: msgTypeVal } });
+        renderRuleTestResult(document.getElementById('ar-test-result'), res);
+      } catch (e) { toast(e.message, 'err'); }
+      finally { testBtn.disabled = false; }
+    });
+    testInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); testBtn.click(); }
+    });
+    view.querySelectorAll('[data-rule-edit]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var id = Number(btn.getAttribute('data-rule-edit'));
+        var target = rules.find(function (x) { return x.id === id; });
+        if (target) openRuleModal(bot.id, target);
+      });
+    });
+    view.querySelectorAll('[data-rule-toggle]').forEach(function (input) {
+      input.addEventListener('change', async function () {
+        var id = Number(input.getAttribute('data-rule-toggle'));
+        input.disabled = true;
+        try {
+          await api('/api/admin/keywords/' + id, { method: 'PUT', body: { enabled: input.checked } });
+          toast(input.checked ? '规则已启用' : '规则已停用', 'ok');
+          renderAutoReplyPage();
+        } catch (e) {
+          input.checked = !input.checked;
+          input.disabled = false;
+          toast(e.message, 'err');
+        }
+      });
+    });
+    view.querySelectorAll('[data-rule-dup]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var id = Number(btn.getAttribute('data-rule-dup'));
+        btn.disabled = true;
+        try {
+          await api('/api/admin/keywords/' + id + '/duplicate', { method: 'POST' });
+          toast('规则已复制（新规则名称带「副本」）', 'ok');
+          renderAutoReplyPage();
+        } catch (e) { toast(e.message, 'err'); btn.disabled = false; }
+      });
+    });
+    // 上移 / 下移：通过调整两条规则的优先级实现（保持整数优先级，最小 0）。
+    view.querySelectorAll('[data-rule-move-up], [data-rule-move-down]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var up = btn.hasAttribute('data-rule-move-up');
+        var idx = Number(btn.getAttribute(up ? 'data-rule-move-up' : 'data-rule-move-down'));
+        var otherIdx = up ? idx - 1 : idx + 1;
+        if (otherIdx < 0 || otherIdx >= rules.length) return;
+        var a = rules[idx];
+        var b = rules[otherIdx];
+        var pa = a.priority;
+        var pb = b.priority;
+        var updates = [];
+        if (up) {
+          if (pa > pb) {
+            updates.push([a.id, pb], [b.id, pa]);
+          } else if (pb > 0) {
+            updates.push([a.id, pb - 1], [b.id, pb]);
+          } else {
+            updates.push([a.id, 0], [b.id, 1]);
+          }
+        } else {
+          if (pa < pb) {
+            updates.push([a.id, pb], [b.id, pa]);
+          } else {
+            updates.push([a.id, pb + 1]);
+          }
+        }
+        btn.disabled = true;
+        try {
+          for (var i = 0; i < updates.length; i++) {
+            await api('/api/admin/keywords/' + updates[i][0], { method: 'PUT', body: { priority: updates[i][1] } });
+          }
+          renderAutoReplyPage();
+        } catch (e) { toast(e.message, 'err'); btn.disabled = false; }
+      });
+    });
+    view.querySelectorAll('[data-rule-delete]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var id = Number(btn.getAttribute('data-rule-delete'));
+        var target = rules.find(function (x) { return x.id === id; });
+        if (!target) return;
+        var ok = await confirmDialog({ title: '删除规则「' + target.name + '」？', message: '删除后命中的消息不再自动回复，历史记录不受影响。', confirmText: '删除规则', danger: true });
+        if (!ok) return;
+        try {
+          await api('/api/admin/keywords/' + id, { method: 'DELETE' });
+          toast('规则已删除', 'ok');
+          renderAutoReplyPage();
+        } catch (e) { toast(e.message, 'err'); }
+      });
+    });
+  }
+
+  function openRuleModal(botId, rule) {
+    var isEdit = !!rule;
+    var r = rule || {
+      name: '', enabled: true, priority: 100, match_type: 'contains', trigger_type: 'text',
+      case_insensitive: true, keywords: [], forward_webhook: true, reply_type: 'text',
+      reply_content: '', reply_title: '', reply_description: '', reply_url: '', reply_btntxt: '', cooldown_sec: 3
+    };
+    var keywordText = (r.keywords || []).join('\n');
+    var varButtons = ['{{content}}', '{{sender}}', '{{date}}', '{{time}}', '{{match0}}', '{{match1}}', '{{match2}}'].map(function (v) {
+      return '<button class="btn btn-ghost btn-sm" type="button" data-rule-var="' + esc(v) + '">' + esc(v) + '</button>';
+    }).join('');
+    openModal({
+      title: isEdit ? '编辑自动回复规则 · ' + r.name : '添加自动回复规则',
+      wide: true,
+      bodyHtml:
+        '<div class="template-row"><span class="small muted" style="align-self:center">快捷模板：</span>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-rule-tpl="help">帮助菜单</button>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-rule-tpl="status">状态回复</button>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-rule-tpl="received">收到确认</button></div>' +
+        '<div class="form-grid"><div class="field"><label for="rule-name">规则名称</label><input class="input" id="rule-name" maxlength="60" placeholder="例如：帮助" value="' + esc(r.name) + '"></div>' +
+        '<div class="field"><label for="rule-priority">优先级（数字越小越先匹配）</label><input class="input mono" id="rule-priority" inputmode="numeric" value="' + esc(r.priority) + '"></div></div>' +
+        '<div class="form-grid"><div class="field"><label for="rule-match">匹配方式</label><select class="select" id="rule-match">' +
+        '<option value="contains">包含匹配（消息里出现任意关键词）</option>' +
+        '<option value="exact">精确匹配（整条消息完全相同）</option>' +
+        '<option value="prefix">前缀匹配（消息以关键词开头）</option>' +
+        '<option value="regex">正则匹配（Go RE2 语法，支持捕获组）</option>' +
+        '<option value="all">任意消息（无需关键词，作为兜底）</option></select></div>' +
+        '<div class="field"><label for="rule-trigger">触发消息类型</label><select class="select" id="rule-trigger">' +
+        '<option value="text">仅文本消息</option><option value="image">仅图片消息</option><option value="any">文本或图片</option></select></div></div>' +
+        '<div class="form-grid"><div class="field"><label for="rule-reply-type">回复类型</label><select class="select" id="rule-reply-type">' +
+        '<option value="text">文本</option><option value="markdown">Markdown</option><option value="textcard">链接卡片</option></select>' +
+        '<p class="hint" id="rule-markdown-hint" style="display:none">提醒：企业微信客户端支持 Markdown，但推送到微信端时微信不支持显示 Markdown（会提示消息格式不支持），建议使用纯文本 + 换行排版。</p></div>' +
+        '<div class="field"><label for="rule-cooldown">冷却时间（秒，同一发送者重复命中只回复一次）</label><input class="input mono" id="rule-cooldown" inputmode="numeric" value="' + esc(r.cooldown_sec) + '"></div></div>' +
+        '<div class="field" id="rule-keywords-wrap"><label for="rule-keywords" id="rule-keywords-label">关键词（每行一个，最多 20 个）</label><textarea class="textarea mono" id="rule-keywords" rows="4" placeholder="帮助&#10;help">' + esc(keywordText) + '</textarea><p class="hint" id="rule-keywords-hint"></p></div>' +
+        '<div id="rule-text-panel"><div class="field"><label for="rule-reply">回复内容</label><textarea class="textarea" id="rule-reply" rows="4" placeholder="收到消息后自动回复的内容">' + esc(r.reply_content || '') + '</textarea><p class="hint" id="rule-reply-hint">0 字节</p></div></div>' +
+        '<div id="rule-card-panel" style="display:none">' +
+        '<div class="form-grid"><div class="field"><label for="rule-card-title">卡片标题</label><input class="input" id="rule-card-title" maxlength="128" placeholder="例如：告警通知" value="' + esc(r.reply_title || '') + '"></div>' +
+        '<div class="field"><label for="rule-card-url">跳转链接</label><input class="input mono" id="rule-card-url" maxlength="2048" placeholder="https://example.com/detail" value="' + esc(r.reply_url || '') + '"></div></div>' +
+        '<div class="field"><label for="rule-card-desc">卡片描述</label><textarea class="textarea" id="rule-card-desc" rows="2" maxlength="512" placeholder="展示在标题下方的说明">' + esc(r.reply_description || '') + '</textarea></div>' +
+        '<div class="field" style="max-width:220px"><label for="rule-card-btn">按钮文字（最多 4 字，默认「详情」）</label><input class="input" id="rule-card-btn" maxlength="4" placeholder="详情" value="' + esc(r.reply_btntxt || '') + '"></div></div>' +
+        '<div class="field"><label>模板变量（点击插入到正在编辑的输入框）</label><div class="flex gap-8 wrap">' + varButtons + '</div>' +
+        '<p class="hint">可用变量：{{content}} 原文、{{sender}} 发送者、{{bot}} 机器人、{{bot_route}} 路由、{{rule}} 规则名、{{date}}/{{time}} 当前日期时间、{{match0}}～{{match9}} 匹配结果与正则捕获组；未识别的变量原样保留。</p></div>' +
+        '<div class="form-grid"><div class="field"><label>选项</label><div class="form-actions">' +
+        '<label class="switch"><input type="checkbox" id="rule-enabled"' + (r.enabled ? ' checked' : '') + '><span class="switch-track"></span><span>启用规则</span></label>' +
+        '<label class="switch"><input type="checkbox" id="rule-ci"' + (r.case_insensitive ? ' checked' : '') + '><span class="switch-track"></span><span>忽略英文大小写</span></label>' +
+        '<label class="switch"><input type="checkbox" id="rule-forward"' + (r.forward_webhook !== false ? ' checked' : '') + '><span class="switch-track"></span><span>命中后仍转发到后端</span></label>' +
+        '</div></div></div>' +
+        '<div class="card" style="box-shadow:none;margin-bottom:0"><div class="card-head"><div><h3 class="card-title">测试匹配</h3><p class="card-sub">' + (isEdit ? '用已保存的规则测试这条消息会命中哪条规则（不发送消息）。' : '保存规则后可在此测试已保存的规则匹配效果（不发送消息）。') + '</p></div></div>' +
+        '<div class="copy-row"><select class="select" id="rule-test-msgtype" style="max-width:130px"><option value="text">文本消息</option><option value="image">图片消息</option></select>' +
+        '<input class="input" id="rule-test-input" placeholder="输入样例文本，回车测试"><button class="btn btn-soft" type="button" id="rule-test-btn">测试</button></div>' +
+        '<div id="rule-test-result" class="mt-12"></div></div>' +
+        '<div class="form-error" id="rule-modal-error" role="alert"><span id="rule-modal-error-text"></span></div>',
+      footerHtml: '<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="button" id="rule-modal-submit">' + (isEdit ? '保存修改' : '创建规则') + '</button>'
+    });
+    var matchEl = document.getElementById('rule-match');
+    var triggerEl = document.getElementById('rule-trigger');
+    var replyTypeEl = document.getElementById('rule-reply-type');
+    var keywordsWrap = document.getElementById('rule-keywords-wrap');
+    var keywordsLabel = document.getElementById('rule-keywords-label');
+    var keywordsHint = document.getElementById('rule-keywords-hint');
+    var keywordsEl = document.getElementById('rule-keywords');
+    var textPanel = document.getElementById('rule-text-panel');
+    var cardPanel = document.getElementById('rule-card-panel');
+    var markdownHint = document.getElementById('rule-markdown-hint');
+    var replyEl = document.getElementById('rule-reply');
+    var replyHint = document.getElementById('rule-reply-hint');
+    var cardTitleEl = document.getElementById('rule-card-title');
+    var cardDescEl = document.getElementById('rule-card-desc');
+    var lastReplyField = replyEl;
+    matchEl.value = r.match_type || 'contains';
+    triggerEl.value = r.trigger_type || 'text';
+    replyTypeEl.value = r.reply_type || 'text';
+
+    function updateReplyHint() {
+      var bytes = new TextEncoder().encode(replyEl.value).length;
+      var limit = replyTypeEl.value === 'markdown' ? 4096 : 2048;
+      replyHint.textContent = replyEl.value.length + ' 个字符 / ' + bytes + ' 字节（上限 ' + limit + ' 字节）';
+      replyHint.style.color = bytes > limit ? 'var(--danger)' : '';
+    }
+    function updateVisibility() {
+      var matchType = matchEl.value;
+      var replyType = replyTypeEl.value;
+      keywordsWrap.style.display = matchType === 'all' ? 'none' : '';
+      keywordsLabel.textContent = matchType === 'regex' ? '正则表达式（每行一个，最多 20 个）' : '关键词（每行一个，最多 20 个）';
+      if (matchType === 'regex') {
+        keywordsHint.textContent = '使用 Go RE2 语法（线性时间，无 ReDoS）；每行一个，最多 20 个，单个不超过 300 字节，总匹配文本超过 4096 字节会先截断。RE2 不支持反向引用与前后断言（lookahead / lookbehind）。';
+      } else if (matchType === 'all') {
+        keywordsHint.textContent = '任意消息匹配无需填写关键词，通常配合较大的优先级数字作为兜底回复。';
+      } else {
+        keywordsHint.textContent = '每行一个关键词，最多 20 个，单个不超过 100 个字符。';
+      }
+      textPanel.style.display = (replyType === 'text' || replyType === 'markdown') ? '' : 'none';
+      cardPanel.style.display = replyType === 'textcard' ? '' : 'none';
+      markdownHint.style.display = replyType === 'markdown' ? '' : 'none';
+      updateReplyHint();
+    }
+    matchEl.addEventListener('change', updateVisibility);
+    replyTypeEl.addEventListener('change', updateVisibility);
+    triggerEl.addEventListener('change', updateVisibility);
+    replyEl.addEventListener('input', updateReplyHint);
+    updateVisibility();
+
+    [replyEl, cardTitleEl, cardDescEl].forEach(function (el) {
+      if (!el) return;
+      el.addEventListener('focus', function () { lastReplyField = el; });
+    });
+    document.querySelectorAll('[data-rule-var]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var token = btn.getAttribute('data-rule-var');
+        var el = lastReplyField || replyEl;
+        if (!el || !el.value && el.disabled) return;
+        var start = el.selectionStart != null ? el.selectionStart : el.value.length;
+        var end = el.selectionEnd != null ? el.selectionEnd : el.value.length;
+        el.value = el.value.slice(0, start) + token + el.value.slice(end);
+        el.focus();
+        el.selectionStart = el.selectionEnd = start + token.length;
+        if (el === replyEl) updateReplyHint();
+      });
+    });
+
+    var templates = {
+      help: { name: '帮助', match_type: 'contains', keywords: '帮助\nhelp\n菜单', reply_type: 'text', reply_content: '可用指令：\n1. 帮助 / help - 查看本帮助\n2. 状态 / status - 查看运行状态\n3. 收到 - 确认收到', priority: 100, cooldown_sec: 3, case_insensitive: true },
+      status: { name: '状态', match_type: 'contains', keywords: '状态\nstatus', reply_type: 'text', reply_content: '消息中转站运行正常，稍后为您转达。', priority: 100, cooldown_sec: 3, case_insensitive: true },
+      received: { name: '收到确认', match_type: 'exact', keywords: '收到\n好的\nok', reply_type: 'text', reply_content: '已收到。', priority: 100, cooldown_sec: 3, case_insensitive: true }
+    };
+    document.querySelectorAll('[data-rule-tpl]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var tpl = templates[btn.getAttribute('data-rule-tpl')];
+        if (!tpl) return;
+        document.getElementById('rule-name').value = tpl.name;
+        document.getElementById('rule-priority').value = String(tpl.priority);
+        matchEl.value = tpl.match_type;
+        triggerEl.value = 'text';
+        keywordsEl.value = tpl.keywords;
+        replyTypeEl.value = tpl.reply_type;
+        replyEl.value = tpl.reply_content;
+        document.getElementById('rule-cooldown').value = String(tpl.cooldown_sec);
+        document.getElementById('rule-enabled').checked = true;
+        document.getElementById('rule-ci').checked = !!tpl.case_insensitive;
+        document.getElementById('rule-forward').checked = true;
+        updateVisibility();
+      });
+    });
+
+    var ruleTestBtn = document.getElementById('rule-test-btn');
+    var ruleTestInput = document.getElementById('rule-test-input');
+    var ruleTestMsgType = document.getElementById('rule-test-msgtype');
+    async function runRuleTest() {
+      var msgTypeVal = ruleTestMsgType.value;
+      var text = ruleTestInput.value.trim();
+      if (!text && msgTypeVal !== 'image') { toast('请先输入要测试的文本', 'warn'); return; }
+      ruleTestBtn.disabled = true;
+      try {
+        var res = await api('/api/admin/bots/' + botId + '/keywords/test', { method: 'POST', body: { text: text, msg_type: msgTypeVal } });
+        renderRuleTestResult(document.getElementById('rule-test-result'), res);
+      } catch (e) { toast(e.message, 'err'); }
+      finally { ruleTestBtn.disabled = false; }
+    }
+    ruleTestBtn.addEventListener('click', runRuleTest);
+    ruleTestInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); runRuleTest(); }
+    });
+
+    document.getElementById('rule-modal-submit').addEventListener('click', async function () {
+      var btn = this;
+      var errBox = document.getElementById('rule-modal-error');
+      var errText = document.getElementById('rule-modal-error-text');
+      errBox.classList.remove('show');
+      var matchType = matchEl.value;
+      var replyType = replyTypeEl.value;
+      var keywords = matchType === 'all' ? [] : keywordsEl.value.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(function (x) { return !!x; });
+      var replyContent = replyEl.value;
+      var cardTitle = cardTitleEl.value.trim();
+      var cardDesc = cardDescEl.value.trim();
+      var cardUrl = document.getElementById('rule-card-url').value.trim();
+      var cardBtn = document.getElementById('rule-card-btn').value.trim();
+      if (matchType !== 'all' && keywords.length === 0) {
+        errText.textContent = matchType === 'regex' ? '请至少填写一个正则表达式（每行一个）' : '请至少填写一个关键词（每行一个）';
+        errBox.classList.add('show');
+        return;
+      }
+      if (replyType === 'textcard') {
+        if (!cardTitle || !cardUrl) {
+          errText.textContent = '链接卡片需要填写标题和跳转链接';
+          errBox.classList.add('show');
+          return;
+        }
+        if (!/^https?:\/\//i.test(cardUrl)) {
+          errText.textContent = '链接卡片的跳转链接必须以 http:// 或 https:// 开头';
+          errBox.classList.add('show');
+          return;
+        }
+      } else if (!replyContent.trim()) {
+        errText.textContent = '请填写回复内容';
+        errBox.classList.add('show');
+        return;
+      }
+      var priority = Number(document.getElementById('rule-priority').value.trim());
+      if (isNaN(priority)) priority = 100;
+      var cooldown = Number(document.getElementById('rule-cooldown').value.trim());
+      if (isNaN(cooldown)) cooldown = 3;
+      var payload = {
+        name: document.getElementById('rule-name').value.trim(),
+        enabled: document.getElementById('rule-enabled').checked,
+        priority: priority,
+        match_type: matchType,
+        trigger_type: triggerEl.value,
+        case_insensitive: document.getElementById('rule-ci').checked,
+        keywords: keywords,
+        forward_webhook: document.getElementById('rule-forward').checked,
+        reply_type: replyType,
+        reply_content: replyContent,
+        reply_title: replyType === 'textcard' ? cardTitle : '',
+        reply_description: replyType === 'textcard' ? cardDesc : '',
+        reply_url: replyType === 'textcard' ? cardUrl : '',
+        reply_btntxt: replyType === 'textcard' ? cardBtn : '',
+        cooldown_sec: cooldown
+      };
+      btn.disabled = true;
+      try {
+        if (isEdit) {
+          await api('/api/admin/keywords/' + r.id, { method: 'PUT', body: payload });
+          toast('规则已更新', 'ok');
+        } else {
+          await api('/api/admin/bots/' + botId + '/keywords', { method: 'POST', body: payload });
+          toast('规则已创建', 'ok');
+        }
+        closeModal();
+        renderAutoReplyPage();
+      } catch (e) {
+        errText.textContent = e.message;
+        errBox.classList.add('show');
+        btn.disabled = false;
+      }
+    });
+  }
+
+  /* ---------------- 用户管理页 ---------------- */
+
+  function openUserModal(isAdminRole) {
+    openModal({
+      title: '添加授权账号',
+      bodyHtml:
+        '<div class="field"><label for="new-user-name">用户名</label><input class="input" id="new-user-name" placeholder="3～32 位字母、数字、下划线、点或短横线"></div>' +
+        '<div class="field"><label for="new-user-pass">初始密码</label><div class="input-wrap"><input class="input" id="new-user-pass" type="password" autocomplete="new-password" placeholder="至少 10 位，包含两类字符"><button class="input-toggle" type="button" data-toggle-for="new-user-pass" aria-label="显示密码">' + icon('eye', 17) + '</button></div><p class="hint">账号创建后，请把用户名和密码安全地告诉对方，并提醒对方登录后修改。</p></div>' +
+        '<div class="field"><label for="new-user-role">角色</label><select class="select" id="new-user-role"><option value="member">成员（可以推送、看消息记录）</option><option value="admin">管理员（可以管理设置、用户和凭据）</option></select></div>' +
+        '<div class="form-error" id="new-user-error" role="alert"><span id="new-user-error-text"></span></div>',
+      footerHtml: '<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="button" id="new-user-submit">创建账号</button>'
+    });
+    document.getElementById('new-user-submit').addEventListener('click', async function () {
+      var btn = this;
+      var errBox = document.getElementById('new-user-error');
+      var errText = document.getElementById('new-user-error-text');
+      errBox.classList.remove('show');
+      var username = document.getElementById('new-user-name').value.trim();
+      var password = document.getElementById('new-user-pass').value;
+      var role = document.getElementById('new-user-role').value;
+      btn.disabled = true;
+      try {
+        await api('/api/admin/users', { method: 'POST', body: { username: username, password: password, role: role } });
+        closeModal();
+        toast('账号已创建', 'ok');
+        renderUsersPage();
+      } catch (e) {
+        errText.textContent = e.message;
+        errBox.classList.add('show');
+        btn.disabled = false;
+      }
+    });
+  }
+
+  function openResetPasswordModal(user) {
+    openModal({
+      title: '重置密码 · ' + user.username,
+      bodyHtml:
+        '<p>为 <strong>' + esc(user.username) + '</strong> 设置一个新的登录密码；保存后该账号所有已登录设备都会下线。</p>' +
+        '<div class="field"><label for="reset-pass">新密码</label><div class="input-wrap"><input class="input" id="reset-pass" type="password" autocomplete="new-password" placeholder="至少 10 位，包含两类字符"><button class="input-toggle" type="button" data-toggle-for="reset-pass" aria-label="显示密码">' + icon('eye', 17) + '</button></div></div>' +
+        '<div class="form-error" id="reset-error" role="alert"><span id="reset-error-text"></span></div>',
+      footerHtml: '<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="button" id="reset-submit">重置密码</button>'
+    });
+    document.getElementById('reset-submit').addEventListener('click', async function () {
+      var btn = this;
+      var errBox = document.getElementById('reset-error');
+      var errText = document.getElementById('reset-error-text');
+      errBox.classList.remove('show');
+      var password = document.getElementById('reset-pass').value;
+      btn.disabled = true;
+      try {
+        await api('/api/admin/users/' + user.id, { method: 'PUT', body: { password: password } });
+        closeModal();
+        toast('密码已重置', 'ok');
+        renderUsersPage();
+      } catch (e) {
+        errText.textContent = e.message;
+        errBox.classList.add('show');
+        btn.disabled = false;
+      }
+    });
+  }
+
+  async function renderUsersPage() {
+    var view = viewEl();
+    var usersData, auditData;
+    try {
+      var results = await Promise.all([api('/api/admin/users'), api('/api/admin/audit?limit=80')]);
+      usersData = results[0].users || [];
+      auditData = results[1].logs || [];
+    } catch (e) { view.innerHTML = errorHTML(e.message); return; }
+    var isAdmin = state.user.role === 'admin';
+    var userRows = usersData.map(function (u) {
+      var self = u.id === state.user.id;
+      var actions = '';
+      actions += '<button class="btn btn-ghost btn-sm" type="button" data-reset="' + u.id + '">重置密码</button> ';
+      if (!self) {
+        actions += '<button class="btn btn-ghost btn-sm" type="button" data-toggle-disable="' + u.id + '">' + (u.disabled ? '启用' : '禁用') + '</button> ';
+        actions += '<button class="btn btn-ghost btn-sm" type="button" data-logout-user="' + u.id + '">强制下线</button> ';
+        actions += '<button class="btn btn-danger btn-sm" type="button" data-delete-user="' + u.id + '">删除</button>';
+      } else {
+        actions += '<span class="badge">当前登录</span>';
+      }
+      return '<tr><td><strong>' + esc(u.username) + '</strong></td>' +
+        '<td>' + (u.role === 'admin' ? '<span class="badge accent">管理员</span>' : '<span class="badge">成员</span>') + '</td>' +
+        '<td>' + (u.disabled ? '<span class="badge err">已禁用</span>' : '<span class="badge ok">正常</span>') + '</td>' +
+        '<td class="td-muted td-nowrap">' + (u.last_login_at ? esc(fmtTime(u.last_login_at)) : '从未登录') + '</td>' +
+        '<td class="td-nowrap"><div class="flex gap-8 wrap">' + actions + '</div></td></tr>';
+    }).join('');
+    var auditRows = auditData.length === 0 ? '<div class="empty-state" style="padding:24px"><p>还没有审计记录。</p></div>' :
+      '<div class="table-wrap"><table><thead><tr><th>时间</th><th>账号</th><th>动作</th><th>详情</th><th>IP</th></tr></thead><tbody>' +
+      auditData.map(function (a) {
+        return '<tr><td class="td-muted td-nowrap">' + esc(fmtShort(a.created_at)) + '</td><td>' + esc(a.actor || '—') + '</td><td class="mono small">' + esc(a.action) + '</td><td>' + esc(a.detail || '—') + '</td><td class="td-muted mono small">' + esc(a.ip || '—') + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+
+    view.innerHTML =
+      '<div class="page-head"><div><h1>用户管理</h1><p>只有这里授权的账号才能登录。管理员可以配置系统，成员可以推送和查看消息记录。</p></div>' +
+      '<button class="btn btn-primary" type="button" id="user-add-btn">' + icon('plus', 16) + '添加账号</button></div>' +
+      '<div class="card"><div class="table-wrap"><table><thead><tr><th>用户名</th><th>角色</th><th>状态</th><th>最近登录</th><th>操作</th></tr></thead><tbody>' + userRows + '</tbody></table></div></div>' +
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">登录与操作审计</h3><p class="card-sub">最近 80 条记录，包含登录成功/失败、改密、用户变更等。</p></div><button class="btn btn-ghost btn-sm" type="button" id="audit-refresh">' + icon('refresh', 14) + '刷新</button></div>' + auditRows + '</div>';
+
+    document.getElementById('user-add-btn').addEventListener('click', function () { openUserModal(isAdmin); });
+    document.getElementById('audit-refresh').addEventListener('click', function () { renderUsersPage(); });
+    var map = {};
+    usersData.forEach(function (u) { map[String(u.id)] = u; });
+    view.querySelectorAll('[data-reset]').forEach(function (b) {
+      b.addEventListener('click', function () { openResetPasswordModal(map[b.getAttribute('data-reset')]); });
+    });
+    view.querySelectorAll('[data-toggle-disable]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        var u = map[b.getAttribute('data-toggle-disable')];
+        var nextDisabled = !u.disabled;
+        if (nextDisabled) {
+          var ok = await confirmDialog({ title: '禁用账号 ' + u.username + '？', message: '禁用后该账号将立刻被踢下线，且无法再登录。', confirmText: '禁用', danger: true });
+          if (!ok) return;
+        }
+        try {
+          await api('/api/admin/users/' + u.id, { method: 'PUT', body: { disabled: nextDisabled } });
+          toast(nextDisabled ? '账号已禁用' : '账号已启用', 'ok');
+          renderUsersPage();
+        } catch (e) { toast(e.message, 'err'); }
+      });
+    });
+    view.querySelectorAll('[data-logout-user]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        var u = map[b.getAttribute('data-logout-user')];
+        var ok = await confirmDialog({ title: '强制下线 ' + u.username + '？', message: '该账号在所有设备上的登录状态都会失效，需要重新登录。', confirmText: '强制下线' });
+        if (!ok) return;
+        try {
+          await api('/api/admin/users/' + u.id + '/logout', { method: 'POST' });
+          toast('已强制下线', 'ok');
+        } catch (e) { toast(e.message, 'err'); }
+      });
+    });
+    view.querySelectorAll('[data-delete-user]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        var u = map[b.getAttribute('data-delete-user')];
+        var ok = await confirmDialog({ title: '删除账号 ' + u.username + '？', message: '删除后不可恢复，该账号的所有登录会话也会一并清除。', confirmText: '删除账号', danger: true });
+        if (!ok) return;
+        try {
+          await api('/api/admin/users/' + u.id, { method: 'DELETE' });
+          toast('账号已删除', 'ok');
+          renderUsersPage();
+        } catch (e) { toast(e.message, 'err'); }
+      });
+    });
+  }
+
+  /* ---------------- 系统设置页 ---------------- */
+
+  async function renderSettingsPage() {
+    var view = viewEl();
+    view.innerHTML = loadingHTML();
+    var cfg, sessions = [];
+    try {
+      var settingsResults = await Promise.all([api('/api/admin/settings'), api('/api/admin/sessions')]);
+      cfg = settingsResults[0];
+      sessions = (settingsResults[1] && settingsResults[1].sessions) || [];
+    } catch (e) { view.innerHTML = errorHTML(e.message); return; }
+
+    var sessionsHTML = sessions.length === 0 ? '<div class="empty-state" style="padding:20px"><p>当前没有有效的登录会话。</p></div>' :
+      '<div class="table-wrap"><table><thead><tr><th>账号</th><th>IP</th><th>设备 / 浏览器</th><th>登录时间</th><th>过期时间</th><th></th></tr></thead><tbody>' +
+      sessions.map(function (sess) {
+        var ua = sess.user_agent || '未知设备';
+        var shortUa = ua.length > 46 ? ua.slice(0, 46) + '…' : ua;
+        return '<tr><td>' + esc(sess.username) + (sess.role === 'admin' ? ' <span class="badge">管理员</span>' : '') + '</td>' +
+          '<td class="mono small">' + esc(sess.ip || '—') + '</td>' +
+          '<td class="td-muted"><span title="' + esc(ua) + '">' + esc(shortUa) + '</span></td>' +
+          '<td class="td-muted td-nowrap">' + esc(fmtShort(sess.created_at)) + '</td>' +
+          '<td class="td-muted td-nowrap">' + esc(fmtShort(sess.expires_at)) + '</td>' +
+          '<td>' + (sess.current ? '<span class="badge ok">当前会话</span>' : '<button class="btn btn-danger btn-sm" type="button" data-kick-session="' + esc(sess.id) + '" data-kick-user="' + esc(sess.username) + '">踢下线</button>') + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+
+    view.innerHTML =
+      '<div class="page-head"><div><h1>系统设置</h1><p>登录人机验证、服务器 IP、登录密码都在这里管理。</p></div></div>' +
+      (cfg.dev_mode ? '<div class="callout warn mb-16">' + icon('warning', 17) + '<div><strong>DEV_MODE 已开启。</strong> 这是给本地开发测试用的，会跳过真实人机验证并开放回调模拟器。生产环境请务必在 .env 中移除或设为 0，然后重启容器。</div></div>' : '') +
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">登录人机验证（阿里云 ESA AI 验证码）</h3><p class="card-sub">登录页会加载「一点即过」验证码；身份标和场景 ID 可在 ESA 控制台「AI 验证码」配置页找到。保存后下次打开登录页生效。</p></div></div>' +
+      '<div class="form-grid"><div class="field"><label for="set-prefix">身份标 prefix</label><input class="input mono" id="set-prefix" value="' + esc(cfg.captcha_prefix || '') + '" placeholder="例如 esa-xxxxxxxx"></div>' +
+      '<div class="field"><label for="set-scene">场景 ID</label><input class="input mono" id="set-scene" value="' + esc(cfg.captcha_scene_id || '') + '" placeholder="例如 xxxxxxxx"></div></div>' +
+      '<div class="field" style="max-width:220px"><label for="set-region">地域</label><select class="select" id="set-region"><option value="cn"' + (cfg.captcha_region === 'cn' ? ' selected' : '') + '>中国内地（cn）</option><option value="sgp"' + (cfg.captcha_region === 'sgp' ? ' selected' : '') + '>新加坡（sgp）</option></select></div>' +
+      '<div class="callout">' + icon('info', 17) + '<div>ESA 规则里「需验签的接口」要填 <span class="mono">' + esc((cfg.base_url || '').replace(/^https?:\/\//, '')) + '/login</span>，请求方法选 POST，并开启「拦截空 Token 请求」。登录页面地址是 <span class="mono">/signin</span>，故意不和 <span class="mono">/login</span> 相同，避免页面本身被拦截。</div></div>' +
+      '<div class="form-actions mt-16"><button class="btn btn-primary" type="button" id="set-save-captcha">保存验证码配置</button></div></div>' +
+
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">服务器公网 IP</h3><p class="card-sub">用于提示你加入企业微信应用的「企业可信 IP」。</p></div></div>' +
+      '<div class="field"><label for="set-ip">公网 IP</label><div class="copy-row"><input class="input mono" id="set-ip" value="' + esc(cfg.server_public_ip || '') + '" placeholder="例如 1.2.3.4"><button class="btn btn-ghost" type="button" id="set-detect-ip">' + icon('refresh', 15) + '自动探测</button><button class="btn btn-primary" type="button" id="set-save-ip">保存 IP</button></div></div></div>' +
+
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">配置备份与迁移（加密导出 / 导入）</h3><p class="card-sub">导出文件包含机器人凭据、回调凭据、webhook 密钥、关键词规则、推送令牌哈希与系统设置；不包含登录账号、消息记录和媒体文件。文件由导出密码加密，请妥善保管密码。</p></div></div>' +
+      '<div class="field" style="max-width:520px"><label for="set-export-pass">设置导出密码</label><div class="copy-row"><input class="input" id="set-export-pass" type="password" autocomplete="new-password" placeholder="至少 8 位，导入时需要输入相同密码"><button class="btn btn-primary" type="button" id="set-export-btn">' + icon('lock', 15) + '导出加密配置</button></div></div>' +
+      '<hr class="divider">' +
+      '<div class="field"><label for="set-import-file">选择导出文件（.json）</label><input class="input" id="set-import-file" type="file" accept=".json,application/json"></div>' +
+      '<div class="field" style="max-width:420px"><label for="set-import-pass">导出时设置的密码</label><input class="input" id="set-import-pass" type="password" autocomplete="off" placeholder="输入导出文件对应的密码"></div>' +
+      '<div class="form-actions"><button class="btn btn-ghost" type="button" id="set-import-preview">' + icon('eye', 15) + '解密并预览</button>' +
+      '<select class="select" id="set-import-mode" style="max-width:240px"><option value="merge">合并模式（推荐）</option><option value="overwrite">覆盖模式（停用导出外机器人）</option></select>' +
+      '<button class="btn btn-primary" type="button" id="set-import-apply" disabled>确认导入</button></div>' +
+      '<p class="hint">合并模式：导出文件里的机器人按推送路径新增、恢复或覆盖，未出现在文件里的现有机器人保持不动。覆盖模式：导入后会停用所有不在导出文件里的现有机器人。</p>' +
+      '<div id="set-import-preview-box" class="mt-12"></div></div>' +
+
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">登录会话管理</h3><p class="card-sub">如果怀疑账号在其它设备登录，可以在这里把可疑会话踢下线；当前正在使用的会话不能在这里踢出。</p></div><button class="btn btn-ghost btn-sm" type="button" id="set-refresh-sessions">' + icon('refresh', 14) + '刷新</button></div>' + sessionsHTML + '</div>' +
+
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">修改我的密码</h3><p class="card-sub">修改成功后，你在其他设备上的登录会话会全部失效。</p></div></div>' +
+      '<div class="form-grid"><div class="field"><label for="set-cur-pass">当前密码</label><input class="input" id="set-cur-pass" type="password" autocomplete="current-password"></div>' +
+      '<div class="field"><label for="set-new-pass">新密码</label><input class="input" id="set-new-pass" type="password" autocomplete="new-password" placeholder="至少 10 位，包含两类字符"></div></div>' +
+      '<div class="field" style="max-width:360px"><label for="set-new-pass2">确认新密码</label><input class="input" id="set-new-pass2" type="password" autocomplete="new-password"></div>' +
+      '<div id="set-pass-msg" class="form-error" role="alert"><span id="set-pass-msg-text"></span></div>' +
+      '<div class="form-actions"><button class="btn btn-primary" type="button" id="set-change-pass">修改密码</button></div></div>' +
+
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">关于</h3></div></div>' +
+      '<div class="detail-grid"><div class="detail-label">版本</div><div class="detail-value mono">' + esc(cfg.version || '—') + '</div>' +
+      '<div class="detail-label">当前站点</div><div class="detail-value mono">' + esc(cfg.base_url || '—') + '</div>' +
+      '<div class="detail-label">运行模式</div><div class="detail-value">' + (cfg.dev_mode ? '开发测试（DEV_MODE=1）' : '生产') + '</div></div></div>';
+
+    document.getElementById('set-save-captcha').addEventListener('click', async function () {
+      var btn = this;
+      btn.disabled = true;
+      try {
+        await api('/api/admin/settings', {
+          method: 'PUT',
+          body: {
+            captcha_prefix: document.getElementById('set-prefix').value.trim(),
+            captcha_scene_id: document.getElementById('set-scene').value.trim(),
+            captcha_region: document.getElementById('set-region').value
+          }
+        });
+        toast('验证码配置已保存', 'ok');
+      } catch (e) { toast(e.message, 'err'); }
+      finally { btn.disabled = false; }
+    });
+    document.getElementById('set-detect-ip').addEventListener('click', async function () {
+      var btn = this;
+      btn.disabled = true;
+      btn.textContent = '探测中…';
+      try {
+        var res = await api('/api/admin/detect-public-ip', { method: 'POST' });
+        document.getElementById('set-ip').value = res.ip;
+        toast('已探测到公网 IP：' + res.ip, 'ok');
+      } catch (e) { toast(e.message, 'err'); }
+      finally { btn.disabled = false; btn.innerHTML = icon('refresh', 15) + '自动探测'; }
+    });
+    document.getElementById('set-save-ip').addEventListener('click', async function () {
+      try {
+        await api('/api/admin/settings', { method: 'PUT', body: { server_public_ip: document.getElementById('set-ip').value.trim() } });
+        toast('服务器公网 IP 已保存', 'ok');
+      } catch (e) { toast(e.message, 'err'); }
+    });
+    // 配置导出：调用后端加密导出并触发浏览器下载 json 文件。
+    document.getElementById('set-export-btn').addEventListener('click', async function () {
+      var btn = this;
+      var pass = document.getElementById('set-export-pass').value;
+      if (pass.length < 8) { toast('导出密码至少需要 8 个字符', 'err'); return; }
+      btn.disabled = true;
+      try {
+        var data = await api('/api/admin/config/export', { method: 'POST', body: { password: pass } });
+        var stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+        var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        var dlUrl = URL.createObjectURL(blob);
+        var link = document.createElement('a');
+        link.href = dlUrl;
+        link.download = 'wecom-notice-config-' + stamp + '.json';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(function () { URL.revokeObjectURL(dlUrl); }, 3000);
+        toast('加密配置已导出并开始下载', 'ok');
+      } catch (e) { toast(e.message, 'err'); }
+      finally { btn.disabled = false; }
+    });
+
+    // 配置导入：先预览确认，再按所选模式应用；文件或密码变化时重置预览结果。
+    var importPayload = null;
+    var importFile = document.getElementById('set-import-file');
+    var importPass = document.getElementById('set-import-pass');
+    var importPreviewBox = document.getElementById('set-import-preview-box');
+    var importApplyBtn = document.getElementById('set-import-apply');
+    function resetImportPreview() {
+      importPayload = null;
+      importApplyBtn.disabled = true;
+      importPreviewBox.innerHTML = '';
+    }
+    importFile.addEventListener('change', resetImportPreview);
+    importPass.addEventListener('input', resetImportPreview);
+    document.getElementById('set-import-preview').addEventListener('click', async function () {
+      var btn = this;
+      var file = importFile.files && importFile.files[0];
+      var pass = importPass.value;
+      if (!file) { toast('请先选择导出文件', 'err'); return; }
+      if (!pass) { toast('请输入导出密码', 'err'); return; }
+      if (file.size > 4 * 1024 * 1024) { toast('导出文件过大（最大 4MB）', 'err'); return; }
+      var text;
+      try {
+        text = await file.text();
+        JSON.parse(text);
+      } catch (e) { toast('文件不是有效的 JSON 导出文件', 'err'); return; }
+      btn.disabled = true;
+      importPreviewBox.innerHTML = loadingHTML();
+      try {
+        var res = await api('/api/admin/config/import/preview', { method: 'POST', body: { export_data: text, password: pass } });
+        var sum = res.summary || {};
+        var actionLabel = { create: '新增', update: '更新', restore: '恢复' };
+        var botRows = (sum.bots || []).map(function (b) {
+          return '<tr><td>' + esc(b.name || '（未命名）') + '</td><td class="mono">/' + esc(b.route_suffix) + '</td>' +
+            '<td><span class="badge ' + (b.action === 'create' ? 'ok' : (b.action === 'restore' ? 'warn' : '')) + '">' + esc(actionLabel[b.action] || b.action) + '</span></td>' +
+            '<td class="td-muted">' + b.rule_count + ' 条规则 · ' + b.send_key_count + ' 个额外令牌</td><td class="td-muted">' + (b.has_webhook ? '有 webhook' : '无 webhook') + '</td></tr>';
+        }).join('');
+        var notInExport = sum.existing_not_in_export || [];
+        importPreviewBox.innerHTML =
+          '<div class="callout ok">' + icon('check', 17) + '<div>解密成功：共 ' + sum.bots_total + ' 个机器人 · ' + sum.rules_total + ' 条关键词规则 · ' + sum.send_keys_total + ' 个额外令牌 · ' + sum.tokens_total + ' 个读取 Token · ' + sum.settings_total + ' 项设置</div></div>' +
+          '<div class="table-wrap mt-8"><table><thead><tr><th>机器人</th><th>推送路径</th><th>动作</th><th>包含内容</th><th>转发</th></tr></thead><tbody>' + botRows + '</tbody></table></div>' +
+          (notInExport.length ? '<div class="callout warn mt-8">' + icon('warning', 17) + '<div>覆盖模式下将停用以下不在导出文件里的现有机器人：' + esc(notInExport.join('、')) + '</div></div>' : '');
+        importPayload = { text: text, password: pass };
+        importApplyBtn.disabled = false;
+      } catch (e) {
+        importPayload = null;
+        importApplyBtn.disabled = true;
+        importPreviewBox.innerHTML = '<div class="callout err">' + icon('warning', 17) + '<div>' + esc(e.message) + '</div></div>';
+      } finally { btn.disabled = false; }
+    });
+    importApplyBtn.addEventListener('click', async function () {
+      if (!importPayload) { toast('请先解密并预览导出文件', 'err'); return; }
+      var btn = this;
+      var mode = document.getElementById('set-import-mode').value;
+      var modeText = mode === 'overwrite' ? '覆盖模式：导出文件之外的现有机器人会被停用' : '合并模式：只新增/恢复/更新导出文件里的机器人';
+      var ok = await confirmDialog({ title: '确认导入配置？', message: modeText + '。导入后会立即生效，并清空当前机器人凭据缓存；建议先导出当前配置备份。', confirmText: '确认导入', danger: mode === 'overwrite' });
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        var res = await api('/api/admin/config/import', { method: 'POST', body: { export_data: importPayload.text, password: importPayload.password, mode: mode } });
+        var r = res.result || {};
+        importPreviewBox.innerHTML = '<div class="callout ok">' + icon('check', 17) + '<div><strong>配置导入完成。</strong> 机器人：新增 ' + (r.bots_created || 0) + ' · 更新 ' + (r.bots_updated || 0) + ' · 停用 ' + (r.bots_soft_deleted || 0) +
+          '；关键词规则 ' + (r.rules_imported || 0) + ' 条 · 额外推送令牌 ' + (r.send_keys_imported || 0) + ' 个 · 读取 Token ' + (r.tokens_imported || 0) + ' 个 · 设置 ' + (r.settings_imported || 0) + ' 项。</div></div>';
+        importPayload = null;
+        toast('配置导入完成', 'ok');
+      } catch (e) { toast(e.message, 'err'); importApplyBtn.disabled = false; }
+    });
+
+    // 会话管理：刷新与踢下线。
+    document.getElementById('set-refresh-sessions').addEventListener('click', function () { renderSettingsPage(); });
+    view.querySelectorAll('[data-kick-session]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var username = btn.getAttribute('data-kick-user') || '该账号';
+        var ok = await confirmDialog({ title: '踢下线这个会话？', message: '「' + username + '」的这个登录会话会立即失效，对应设备需要重新登录。', confirmText: '踢下线', danger: true });
+        if (!ok) return;
+        try {
+          await api('/api/admin/sessions/' + btn.getAttribute('data-kick-session'), { method: 'DELETE' });
+          toast('会话已踢下线', 'ok');
+          renderSettingsPage();
+        } catch (e) { toast(e.message, 'err'); }
+      });
+    });
+    document.getElementById('set-change-pass').addEventListener('click', async function () {
+      var msgBox = document.getElementById('set-pass-msg');
+      var msgText = document.getElementById('set-pass-msg-text');
+      msgBox.classList.remove('show');
+      var cur = document.getElementById('set-cur-pass').value;
+      var n1 = document.getElementById('set-new-pass').value;
+      var n2 = document.getElementById('set-new-pass2').value;
+      if (!cur || !n1) { msgText.textContent = '请填写当前密码和新密码'; msgBox.classList.add('show'); return; }
+      if (n1 !== n2) { msgText.textContent = '两次输入的新密码不一致'; msgBox.classList.add('show'); return; }
+      try {
+        await api('/api/admin/change-password', { method: 'POST', body: { current_password: cur, new_password: n1 } });
+        toast('密码已修改，其他设备已下线', 'ok');
+        document.getElementById('set-cur-pass').value = '';
+        document.getElementById('set-new-pass').value = '';
+        document.getElementById('set-new-pass2').value = '';
+      } catch (e) {
+        msgText.textContent = e.message;
+        msgBox.classList.add('show');
+      }
+    });
+  }
+
+  /* ---------------- 全局事件与启动 ---------------- */
+
+  document.addEventListener('click', function (e) {
+    var link = e.target.closest ? e.target.closest('a[data-link]') : null;
+    if (link) {
+      var href = link.getAttribute('href');
+      if (href && href.charAt(0) === '/' && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+        e.preventDefault();
+        navigate(href);
+        return;
+      }
+    }
+    var copyEl = e.target.closest ? e.target.closest('[data-copy]') : null;
+    if (copyEl) {
+      e.preventDefault();
+      copyText(copyEl.getAttribute('data-copy') || '');
+      return;
+    }
+    var toggle = e.target.closest ? e.target.closest('[data-toggle-for]') : null;
+    if (toggle) {
+      var target = document.getElementById(toggle.getAttribute('data-toggle-for'));
+      if (target) {
+        var show = target.type === 'password';
+        target.type = show ? 'text' : 'password';
+        toggle.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+        toggle.innerHTML = icon(show ? 'eyeOff' : 'eye', 17);
+      }
+    }
+  });
+
+  window.addEventListener('popstate', function () { renderRoute(); });
+
+  async function init() {
+    try {
+      var data = await api('/api/admin/session');
+      state.user = data.user;
+    } catch (e) {
+      return;
+    }
+    renderLayout();
+    renderRoute();
+  }
+
+  init();
+})();

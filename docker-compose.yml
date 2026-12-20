@@ -1,0 +1,27 @@
+services:
+  wecom-notice:
+    build:
+      context: .
+      args:
+        BASE_REGISTRY: ${BASE_REGISTRY:-docker.io/library}
+        GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
+    image: wecom-notice:latest
+    container_name: wecom-notice
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      TZ: Asia/Shanghai
+      DATA_DIR: /app/data
+      LISTEN_ADDR: 0.0.0.0:8080
+    ports:
+      # 仅监听本机回环，由本机 Nginx 反代；云服务器宿主的 8080 已被 headscale 占用，改用 18080
+      - "127.0.0.1:18080:8080"
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

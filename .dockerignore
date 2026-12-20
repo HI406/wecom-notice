@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+data/
+.screenshots/
+.git/
+.gitignore
+*.md
+*.zip
+_probe_*.js
+.npm-cache/
