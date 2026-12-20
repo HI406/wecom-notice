@@ -25,8 +25,10 @@ ENV TZ=Asia/Shanghai \
     LISTEN_ADDR=0.0.0.0:8080
 
 WORKDIR /app
-COPY --from=builder /out/wecom-notice /app/wecom-notice
-RUN mkdir -p /app/data && chown -R app:app /app
+# 复制时直接设置属主；避免 COPY 后再 chown -R 生成重复二进制层。
+# 数据目录独立创建，仅修改目录归属和权限。
+COPY --from=builder --chown=app:app /out/wecom-notice /app/wecom-notice
+RUN install -d -o app -g app -m 0750 /app/data
 
 USER app
 EXPOSE 8080
