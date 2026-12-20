@@ -1244,7 +1244,8 @@
     return '<h2>把你的后端接进来</h2>' +
       '<p class="step-desc">收到微信回复后，我们提供两种方式交给你的后端程序：<strong>实时转发 webhook</strong> 和 <strong>按游标拉取的 API</strong>。可以只配一种，也可以两种都配（推荐，双保险）。</p>' +
       '<div class="card" style="box-shadow:none;background:var(--surface-2);margin-bottom:16px"><div class="card-head" style="margin-bottom:10px"><div><h3 class="card-title">方式一：实时转发（webhook）</h3><p class="card-sub">收到消息后立刻 POST 到你填的地址，带 HMAC-SHA256 签名，失败自动重试 3 次。</p></div></div>' +
-      '<div class="field"><label for="wiz-webhook-url">后端接收地址</label><input class="input mono" id="wiz-webhook-url" placeholder="https://your-backend.example.com/wecom/notify" value="' + esc(wh.url || '') + '"></div>' +
+      '<div class="field"><label for="wiz-webhook-url">后端接收地址</label><input class="input mono" id="wiz-webhook-url" placeholder="https://your-backend.example.com/wecom/notify" value="' + esc(wh.url || '') + '">' +
+      '<p class="hint">示例：<span class="mono">https://your-backend.example.com/wecom/notify</span>（换成你自己后端真实的接收地址，必须公网可访问；本机/内网地址不行）。没有后端程序？可以留空并关闭转发，直接点「完成配置，进入后台」；之后只用推送地址推微信即可。</p></div>' +
       '<div class="form-actions"><label class="switch"><input type="checkbox" id="wiz-webhook-enabled" ' + (wh.enabled ? 'checked' : '') + '><span class="switch-track"></span><span>启用实时转发</span></label>' +
       '<button class="btn btn-primary" type="button" id="wiz-save-webhook">保存转发配置</button>' +
       (wh.has_secret ? '<button class="btn btn-ghost" type="button" id="wiz-regen-secret">' + icon('refresh', 14) + '重新生成签名密钥</button>' : '') +
@@ -1256,7 +1257,7 @@
       '<span class="badge">' + (s.read_token_count > 0 ? '已有 ' + s.read_token_count + ' 个 Token' : '还没有 Token') + '</span></div>' +
       '<div class="code-block with-copy mt-12"><button class="code-copy" type="button" data-copy="' + esc(curlSample) + '">复制</button>' + esc(curlSample) + '</div></div>' +
       tokenBox +
-      '<div class="callout">' + icon('info', 17) + '<div><strong>别忘了推送地址：</strong> 兼容 WeComchan 的调用方式：<div class="code-block with-copy mt-8" style="margin-bottom:0"><button class="code-copy" type="button" data-copy="' + esc(curlCb) + '">复制</button>' + esc(curlCb) + '</div><div class="hint mt-8">sendkey 可在「接入后端」页面生成和复制（页面只显示一次明文）。</div></div></div>';
+      '<div class="callout">' + icon('info', 17) + '<div><strong>别忘了推送地址：</strong> 兼容 WeComchan 的调用方式：<div class="code-block with-copy mt-8" style="margin-bottom:0"><button class="code-copy" type="button" data-copy="' + esc(curlCb) + '">复制</button>' + esc(curlCb) + '</div><div class="hint mt-8">sendkey 可在「接入后端」页面生成和复制（页面只显示一次明文）。旧的 WeComChan 自定义 POST 模板怎么填，可照抄「接入后端」页第 1 节的示例：JSON 体只需 <span class="mono">{"sendkey":"你的新sendkey","msg":"消息内容","msg_type":"text"}</span>。</div></div></div>';
   }
 
   function bindWizardStep(step, s) {
@@ -2074,7 +2075,37 @@
       (botId ? '<div class="copy-row mt-8"><input class="input" id="int-extra-key-name" placeholder="令牌名称，例如 监控脚本" maxlength="40"><button class="btn btn-soft" type="button" id="int-new-sendkey">' + icon('plus', 15) + '生成额外令牌</button></div>' + extraKeyRows : '<p class="hint">请先创建机器人后再生成额外推送令牌。</p>') +
       '</div>';
 
-    var sendCurl = 'curl -s "' + botData.send_url + '?sendkey=' + (sendKey || '<你的 sendkey>') + '&msg=' + encodeURIComponent('来自脚本的推送') + '"';
+    var sendUrl = botData.send_url || '';
+    var exampleSendKey = sendKey || '<你的 sendkey>';
+    var sendCurl = 'curl -s "' + sendUrl + '?sendkey=' + exampleSendKey + '&msg=' + encodeURIComponent('来自脚本的推送') + '"';
+    var postCurl = "curl -X POST '" + sendUrl + "' \\\n  -H 'Content-Type: application/json' \\\n  -d '" + JSON.stringify({ sendkey: exampleSendKey, msg: '测试消息', msg_type: 'text' }) + "'";
+    // 旧 WeComChan / 自定义 POST 推送平台的 JSON 请求体示例（占位符原样留在 msg 内由旧平台替换）。
+    var pushExampleA = JSON.stringify({
+      sendkey: exampleSendKey,
+      msg: '📩 {{nodeName}} - {{title}}\n💬 {{message}}\n📤 {{type}}\n🕒 {{timestamp}}',
+      msg_type: 'text'
+    }, null, 2);
+    var pushExampleB = JSON.stringify({
+      sendkey: exampleSendKey,
+      msg: '📩 短信通知\n\n📌 发送者: {sender}\n🏷️ 标签: {remark}\n📄 内容: {message}\n🕒 时间: {timestamp}',
+      msg_type: 'text'
+    }, null, 2);
+    var pushExampleC = JSON.stringify({
+      sendkey: exampleSendKey,
+      msg: '【测试】你好，这是一条来自旧脚本的推送',
+      msg_type: 'text'
+    }, null, 2);
+    // 实时转发 webhook 时，后端会收到的示例请求体。
+    var webhookExample = JSON.stringify({
+      event: 'message.received',
+      message_id: 123,
+      bot: botData.route_suffix || 'sms',
+      from: '张三',
+      type: 'text',
+      content: '收到，谢谢',
+      media_id: '',
+      received_at: '2026-12-20T15:00:00+08:00'
+    }, null, 2);
     var apiCurl = 'curl -s "' + base + '/api/v1/messages?after_id=0&limit=50&direction=in" \\\n  -H "Authorization: Bearer ' + (lastToken || '<你的读取 Token>') + '"';
     var jsExample = "const res = await fetch('" + base + "/api/v1/messages?after_id=0&limit=50', {\n  headers: { Authorization: 'Bearer " + (lastToken || '<你的读取 Token>') + "' }\n});\nconst data = await res.json();\nfor (const msg of data.messages) {\n  console.log(msg.id, msg.from, msg.content);\n}";
 
@@ -2114,10 +2145,35 @@
       (sendKey ? '<div class="secret-box"><div class="secret-label"><span>新的 sendkey（只显示这一次）</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(sendKey) + '">' + icon('copy', 13) + '复制</button></div><div class="secret-value">' + esc(sendKey) + '</div></div>' : '') +
       '<div class="code-block with-copy"><button class="code-copy" type="button" data-copy="' + esc(sendCurl) + '">复制</button>' + esc(sendCurl) + '</div>' +
       '<p class="hint">支持参数：<span class="mono">sendkey</span>、<span class="mono">msg</span>、<span class="mono">msg_type=text|markdown|image|textcard</span>、可选 <span class="mono">touser / toparty / totag</span>；图片可传 <span class="mono">image_base64</span> 或 <span class="mono">image_url</span>；链接卡片可传 <span class="mono">title / description / url / btntxt</span>。也可以 POST JSON 到 <span class="mono">' + esc(base) + '/api/v1/send</span>，带 <span class="mono">Authorization: Bearer &lt;sendkey&gt;</span>。</p>' +
+      '<details open class="mt-12" style="border:1px solid var(--border);border-radius:12px;padding:12px 14px;background:var(--surface-2)">' +
+      '<summary style="cursor:pointer;font-weight:600">不会填？点这里看旧 WeComChan / 推送通道填写示例（小白照抄）</summary>' +
+      '<div class="table-wrap mt-12"><table><thead><tr><th>旧配置里的字段</th><th>在新页面怎么填</th></tr></thead><tbody>' +
+      '<tr><td>推送 URL / URL 地址 / Webhook 地址</td><td>填第 1 节上方显示的 <strong>推送地址</strong>（点复制），当前为 <span class="mono">' + esc(sendUrl) + '</span>；每个机器人地址不同，以页面显示为准，不要继续用旧地址（例如旧的 <span class="mono">wecomchan.</span> 开头的地址）。</td></tr>' +
+      '<tr><td>sendkey / 推送口令</td><td>先点上方「生成 / 重置 sendkey」，复制只显示一次的 <span class="mono">sk_...</span> 新口令；<strong>旧系统里的 sendkey（如 example）不能用</strong>。把下面模板里的 <span class="mono">&lt;你的 sendkey&gt;</span> 换成新口令。</td></tr>' +
+      '<tr><td>类型 / Body 类型 / 推送方式</td><td>选 <span class="mono">JSON</span> + <span class="mono">POST</span>（请求头 <span class="mono">Content-Type: application/json</span>）；旧平台里叫「自定义 POST / 自定义模板」就选这个。</td></tr>' +
+      '<tr><td>msg_type</td><td>固定写 <span class="mono">"text"</span>（纯文本，微信端显示最稳）。</td></tr>' +
+      '<tr><td>msg / 消息内容</td><td>把所有想显示的内容都放进 <span class="mono">"msg"</span> 字符串里；旧变量 <span class="mono">{{message}}</span>、<span class="mono">{{nodeName}}</span>、<span class="mono">{{title}}</span>、<span class="mono">{sender}</span>、<span class="mono">{remark}</span>、<span class="mono">{timestamp}</span> 原样留在 <span class="mono">"msg"</span> 里即可，旧平台会自动替换。</td></tr>' +
+      '<tr><td>其它字段（sender / remark / timestamp 等单独字段）</td><td>本系统不读取这些字段，单独放不会显示；必须拼进 <span class="mono">"msg"</span> 字符串里。</td></tr>' +
+      '</tbody></table></div>' +
+      '<div class="field mt-12"><label>模板 A：对应旧配置里的 <span class="mono">{{nodeName}} / {{title}} / {{message}} / {{type}} / {{timestamp}}</span></label>' +
+      '<div class="code-block with-copy"><button class="code-copy" type="button" data-copy="' + esc(pushExampleA) + '">复制</button>' + esc(pushExampleA) + '</div></div>' +
+      '<div class="field"><label>模板 B：对应旧配置里的 <span class="mono">{sender} / {remark} / {message} / {timestamp}</span></label>' +
+      '<div class="code-block with-copy"><button class="code-copy" type="button" data-copy="' + esc(pushExampleB) + '">复制</button>' + esc(pushExampleB) + '</div></div>' +
+      '<div class="field"><label>模板 C：最简单，不用任何变量（先拿它测试能不能通）</label>' +
+      '<div class="code-block with-copy"><button class="code-copy" type="button" data-copy="' + esc(pushExampleC) + '">复制</button>' + esc(pushExampleC) + '</div></div>' +
+      '<div class="field"><label>或者用命令行 POST JSON 测试（把 <span class="mono">&lt;你的 sendkey&gt;</span> 换成真实口令）</label>' +
+      '<div class="code-block with-copy"><button class="code-copy" type="button" data-copy="' + esc(postCurl) + '">复制</button>' + esc(postCurl) + '</div></div>' +
+      '<p class="hint">本系统只读取 <span class="mono">sendkey</span>、<span class="mono">msg</span>、<span class="mono">msg_type</span>（以及可选的 touser/toparty/totag 等）。sendkey 放在 JSON 里或 URL 的 <span class="mono">?sendkey=...</span> 二选一即可；表情符号只是装饰，可以保留也可以删掉。</p>' +
+      '</details>' +
       extraKeyHTML + '</div>' +
 
       '<div class="card"><div class="card-head"><div><h3 class="card-title">2. 接收微信回复 → 实时转发到你的后端</h3><p class="card-sub">配置后，每条微信回复都会带 HMAC-SHA256 签名 POST 到下面的地址；失败会按 1s / 5s / 25s 重试 3 次。</p></div></div>' +
-      '<div class="field"><label for="int-wh-url">后端接收地址</label><input class="input mono" id="int-wh-url" placeholder="https://your-backend.example.com/wecom/notify" value="' + esc(whData.url || '') + '"></div>' +
+      '<div class="field"><label for="int-wh-url">后端接收地址</label><input class="input mono" id="int-wh-url" placeholder="https://your-backend.example.com/wecom/notify" value="' + esc(whData.url || '') + '">' +
+      '<p class="hint">怎么填：换成你自己后端程序真实的接收地址，必须以 <span class="mono">http://</span> 或 <span class="mono">https://</span> 开头且公网可访问，例如 <span class="mono">https://your-backend.example.com/wecom/notify</span>；本机地址（127.0.0.1 / localhost）和内网 IP 不行。</p></div>' +
+      '<div class="callout warn mt-12">' + icon('info', 17) + '<div><strong>小白提示：这一节不是必填！</strong> 如果你只是想把消息推送到微信（继续用旧 WeComChan / 自定义 POST 的方式），只用第 1 节就够了，这里可以留空并保持「启用实时转发」关闭。只有你自己有后端程序、需要实时接收微信回复时才需要填；不会写后端就跳过这一节，直接在「消息记录」页面查看回复，或在第 3 节生成只读 Token 拉取。</div></div>' +
+      '<details class="mt-12"><summary class="small muted" style="cursor:pointer">我的后端会收到什么？（点开看示例请求体，不会写后端可跳过）</summary>' +
+      '<div class="code-block with-copy mt-8"><button class="code-copy" type="button" data-copy="' + esc(webhookExample) + '">复制</button>' + esc(webhookExample) + '</div>' +
+      '<p class="hint">后端收到后返回 HTTP 200 即可；非 200 或超时会按 1s / 5s / 25s 重试 3 次。签名校验用页面生成的签名密钥，按 <span class="mono">HMAC_SHA256(secret, timestamp + "." + 原始请求体)</span> 计算。</p></details>' +
       '<div class="form-actions"><label class="switch"><input type="checkbox" id="int-wh-enabled" ' + (whData.enabled ? 'checked' : '') + '><span class="switch-track"></span><span>启用实时转发</span></label>' +
       '<button class="btn btn-primary" type="button" id="int-save-wh">保存转发配置</button>' +
       '<button class="btn btn-ghost" type="button" id="int-regen-wh-secret">' + icon('refresh', 15) + '重新生成签名密钥</button>' +
@@ -2132,6 +2188,7 @@
       '<div class="card"><div class="card-head"><div><h3 class="card-title">3. 后端拉取消息 API</h3><p class="card-sub">使用只读 Token 按游标拉取，适合没有公网地址的后端程序。新生成的 Token 仅限读取当前选中机器人「' + esc(botData.name) + '」。</p></div>' +
       '<div class="flex gap-8 wrap"><select class="select select-sm" id="int-token-expiry" aria-label="Token 有效期"><option value="0">永不过期</option><option value="30">30 天有效</option><option value="90" selected>90 天有效</option><option value="365">365 天有效</option></select>' +
       '<button class="btn btn-primary btn-sm" type="button" id="int-new-token">' + icon('plus', 15) + '生成读取 Token</button></div></div>' +
+      '<p class="hint">小白用法：① 点右上角「生成读取 Token」；② 复制只显示一次的 Token 并保存好；③ 把下面 curl 示例里的 <span class="mono">&lt;你的读取 Token&gt;</span> 换成它，复制到电脑终端运行，能看到 JSON 返回就说明通了。每次用返回的 <span class="mono">next_after_id</span> 作为下一次的 <span class="mono">after_id</span>，就不会重复读旧消息。</p>' +
       (lastToken ? '<div class="secret-box"><div class="secret-label"><span>新的读取 Token（只显示这一次）</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(lastToken) + '">' + icon('copy', 13) + '复制</button></div><div class="secret-value">' + esc(lastToken) + '</div></div>' : '') +
       tokenRows +
       '<div class="mt-16"><div class="field-label" style="margin-bottom:6px">接口说明</div><div class="code-block with-copy"><button class="code-copy" type="button" data-copy="' + esc(apiCurl) + '">复制</button>' + esc(apiCurl) + '</div>' +
