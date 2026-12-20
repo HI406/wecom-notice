@@ -1,11 +1,9 @@
 services:
   wecom-notice:
-    build:
-      context: .
-      args:
-        BASE_REGISTRY: ${BASE_REGISTRY:-docker.io/library}
-        GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
-    image: wecom-notice:latest
+    # 镜像由 GitHub Actions 自动构建并发布到 GitHub Container Registry (GHCR)
+    # 更新：docker compose pull && docker compose up -d
+    image: ghcr.io/hi406/wecom-notice:latest
+    pull_policy: always
     container_name: wecom-notice
     restart: unless-stopped
     env_file:
