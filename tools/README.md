@@ -73,8 +73,8 @@ node tools/smoke/smoke.mjs
 | `captcha-policy` | 公开人机验证配置已配置、已开启且未绕过（正式环境安全基线） |
 | `signin-page` | `/signin` 可访问，入口引用了带内容哈希的主题/app 样式/signin 脚本 |
 | `asset-parity` | 登录页引用的本地静态资源存在；哈希文件名与内容摘要一致；线上每个资源与本地字节级一致，能发现旧缓存或部署漂移 |
-| `pwa-manifest` | 登录页声明 Manifest；可安装字段、3 个图标可用且与本地匹配 |
-| `service-worker` | `/sw.js` 返回 JavaScript，带 `Service-Worker-Allowed: /` |
+| `pwa-manifest` | 登录页声明 Manifest；可安装字段、3 个图标可用且与本地字节一致（图标使用内容寻址文件名，避免边缘旧缓存） |
+| `service-worker` | 从登录页主题脚本解析实际注册的 `/assets/sw.<hash>.js`，核对 JavaScript 类型、`Service-Worker-Allowed: /` 及公开内容摘要与本地一致 |
 
 **边界**：它不是完整功能验收。匿名脚本无法证明登录后的页面、消息真实送达、自动回复、AI、凭据配置或备份正确；这些需要独立的测试账号/授权验收。若用于本地开发实例且验证码故意关闭，`captcha-policy` 会按设计失败，不应把该失败当作生产通过。
 
