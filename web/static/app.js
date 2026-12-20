@@ -314,13 +314,13 @@
       '</aside>' +
       '<div class="sidebar-backdrop" id="sidebar-backdrop"></div>' +
       '<div class="main">' +
-      '<header class="topbar"><div class="topbar-left">' +
+      '<header class="topbar"><div class="topbar-inner"><div class="topbar-left">' +
       '<button class="icon-btn mobile-menu-btn" id="sidebar-toggle" type="button" aria-label="打开菜单">' + icon('menu', 20) + '</button>' +
       '<h2 class="page-title" id="topbar-title">消息中转站</h2></div>' +
       '<div class="topbar-actions">' +
       '<button class="topbar-tool" id="pwa-install-btn" type="button" title="安装到桌面或手机" aria-label="安装应用" hidden>' + icon('install', 19) + '</button>' +
       '<button class="topbar-tool" id="theme-btn" type="button" title="外观与配色" aria-label="外观与配色">' + icon('palette', 19) + '</button>' +
-      '</div></header>' +
+      '</div></div></header>' +
       '<main class="content" id="view"></main>' +
       '</div></div>';
 
@@ -1767,6 +1767,7 @@
         }).join('') + '</select></div>';
     }
     view.innerHTML =
+      '<div class="send-layout">' +
       '<div class="page-head send-page-head"><div><h1>发送消息</h1><p>在这里手动发一条消息到微信，验证链路是否正常；发送记录会保存在「消息记录」。</p></div></div>' +
       '<div class="card send-card">' +
       '<div class="card-head"><div><h3 class="card-title">发一条消息</h3><p class="card-sub">' + (isAdmin ? '默认发往：' + esc(defaultTo) + '，也可以在下面临时指定接收人。' : '消息会通过机器人发到你的微信。') + '</p></div></div>' +
@@ -1796,7 +1797,7 @@
       '<div class="send-tips">' +
       '<p>' + icon('info', 15) + '<span>脚本 / 程序也可以推送：调用 <span class="mono">GET/POST /' + esc(routeSuffix) + '</span>，带上 <span class="mono">sendkey</span> 和 <span class="mono">msg</span> 参数即可兼容原来的 WeComchan 用法。</span></p>' +
       '<p>' + icon('shield', 15) + '<span>发送成功、失败原因与来源 IP 都会保存到「消息记录」；需要生成配置示例时请到「通知接入」。</span></p>' +
-      '</div></div>';
+      '</div></div></div>';
 
     var botSelectEl = document.getElementById('send-bot-select');
     if (botSelectEl) {

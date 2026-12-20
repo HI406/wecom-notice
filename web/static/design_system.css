@@ -2080,3 +2080,355 @@ tbody tr:hover {
         height: 42px;
     }
 }
+
+/* ============================================================
+   宽屏自适应布局（4K / 2K / 1080p）
+   设计原则：
+   1. 内容区与顶栏共用同一自适应栅格容器，整体居中，左右留白对称；
+   2. 1440 → 1920 → 2K → 4K 分级放宽容器、间距与字号，而不是简单铺满；
+   3. 向导/发送等专注型页面采用「左侧上下文 + 右侧表单」双栏布局；
+   4. 所有页面标题、卡片与操作按钮严格落在同一栅格边线上。
+   ============================================================ */
+
+body {
+    background-image:
+        radial-gradient(clamp(900px, 55vw, 2000px) clamp(450px, 28vw, 920px) at 8% -10%, var(--bg-glow-1), transparent 65%),
+        radial-gradient(clamp(760px, 48vw, 1800px) clamp(420px, 25vw, 860px) at 100% 0%, var(--bg-glow-2), transparent 62%);
+}
+
+/* 顶栏：背景通栏，内部与内容区共用同一居中栅格 */
+.topbar {
+    padding: 0;
+}
+
+.topbar-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    width: 100%;
+    max-width: calc(var(--content-max) + var(--page-pad-x) * 2);
+    min-height: 60px;
+    margin: 0 auto;
+    padding: 11px var(--page-pad-x);
+}
+
+.content {
+    width: 100%;
+    max-width: calc(var(--content-max) + var(--page-pad-x) * 2);
+    margin-left: auto;
+    margin-right: auto;
+    padding: 28px var(--page-pad-x) 80px;
+}
+
+.page-head h1,
+.int-page-head h1 {
+    font-size: clamp(26px, 0.6vw + 16px, 30px);
+}
+
+/* 栅格间距随视口分级放大 */
+.grid,
+.bot-grid,
+.dash-charts,
+.ar-starter-grid,
+.int-choice-grid,
+.int-method-grid,
+.ar-choice-grid,
+.dash-kpi {
+    gap: var(--grid-gap, 16px);
+}
+
+.dash-charts {
+    margin-bottom: var(--grid-gap, 16px);
+}
+
+.dash-bottom {
+    align-items: stretch;
+}
+
+.dash-bottom > .card {
+    height: 100%;
+}
+
+/* 专注型页面：左栏放页面说明/步骤，右栏放表单，充分利用宽屏空间 */
+.send-layout {
+    display: block;
+}
+
+.send-layout > *,
+.int-page:has(> .int-progress):has(> .int-focus) > *,
+.int-page:has(> .int-progress):has(> .int-done) > * {
+    min-width: 0;
+}
+
+.send-page-head {
+    max-width: none;
+    margin: 0 0 20px;
+}
+
+.send-card {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+}
+
+.int-page:not(:has(> .int-progress)) > .int-done {
+    width: 100%;
+    max-width: none;
+}
+
+.int-page:not(:has(> .int-progress)) > .int-done > p,
+.int-page:not(:has(> .int-progress)) > .int-done > h2,
+.int-page:not(:has(> .int-progress)) > .int-done > .int-done-list {
+    max-width: 76ch;
+}
+
+@media (max-width: 1200px) {
+    .content {
+        padding: 24px var(--page-pad-x) 72px;
+    }
+}
+
+@media (max-width: 960px) {
+    .topbar-inner {
+        min-height: 56px;
+        padding: 10px var(--page-pad-x);
+    }
+
+    .content {
+        padding: 20px var(--page-pad-x) 64px;
+    }
+}
+
+@media (max-width: 640px) {
+    .topbar-inner {
+        min-height: 54px;
+        padding: 8px var(--page-pad-x);
+    }
+
+    .content {
+        padding: 16px var(--page-pad-x) calc(68px + env(safe-area-inset-bottom));
+    }
+}
+
+/* 桌面端双栏：发送消息 + 所有带步骤条的向导页 */
+@media (min-width: 1101px) {
+    .send-layout {
+        display: grid;
+        grid-template-columns: minmax(240px, 300px) minmax(0, 1040px);
+        justify-content: space-between;
+        column-gap: clamp(28px, 3vw, 48px);
+        align-items: start;
+    }
+
+    .send-page-head {
+        position: sticky;
+        top: 84px;
+        margin: 0;
+        max-width: none;
+    }
+
+    .send-page-head > div:first-child {
+        flex: 1 1 auto;
+        max-width: 100%;
+    }
+
+    .send-card {
+        width: 100%;
+        max-width: none;
+        margin: 0;
+    }
+
+    .int-page:has(> .int-progress):has(> .int-focus),
+    .int-page:has(> .int-progress):has(> .int-done) {
+        display: grid;
+        grid-template-columns: minmax(240px, 300px) minmax(0, 1160px);
+        justify-content: space-between;
+        column-gap: clamp(28px, 3vw, 48px);
+        row-gap: 0;
+        align-items: start;
+    }
+
+    .int-page:has(> .int-progress):has(> .int-focus) > .int-page-head,
+    .int-page:has(> .int-progress):has(> .int-done) > .int-page-head {
+        grid-column: 1 / -1;
+        max-width: none;
+        margin: 0 0 18px;
+    }
+
+    .int-page:has(> .int-progress):has(> .int-focus) > .int-progress,
+    .int-page:has(> .int-progress):has(> .int-done) > .int-progress {
+        grid-column: 1;
+        grid-row: 2;
+        position: sticky;
+        top: 84px;
+        flex-direction: column;
+        gap: 4px;
+        width: 100%;
+        max-width: none;
+        margin: 0;
+        padding: 8px;
+        overflow: visible;
+        border-radius: 16px;
+    }
+
+    .int-page:has(> .int-progress):has(> .int-focus) > .int-progress .int-progress-step,
+    .int-page:has(> .int-progress):has(> .int-done) > .int-progress .int-progress-step {
+        flex: 0 0 auto;
+        width: 100%;
+    }
+
+    .int-page:has(> .int-progress):has(> .int-focus) > .int-progress .int-progress-step > span,
+    .int-page:has(> .int-progress):has(> .int-focus) > .int-progress .int-progress-btn,
+    .int-page:has(> .int-progress):has(> .int-done) > .int-progress .int-progress-step > span,
+    .int-page:has(> .int-progress):has(> .int-done) > .int-progress .int-progress-btn {
+        min-height: 44px;
+        padding: 9px 12px;
+    }
+
+    .int-page:has(> .int-progress):has(> .int-focus) > .int-progress .int-progress-label,
+    .int-page:has(> .int-progress):has(> .int-done) > .int-progress .int-progress-label {
+        overflow: visible;
+        white-space: normal;
+        text-overflow: clip;
+        line-height: 1.45;
+    }
+
+    .int-page:has(> .int-progress):has(> .int-focus) > .int-focus,
+    .int-page:has(> .int-progress):has(> .int-done) > .int-done {
+        grid-column: 2;
+        grid-row: 2;
+        width: 100%;
+        max-width: none;
+        margin: 0;
+    }
+}
+
+/* 大桌面 / 2K：适度放宽容器与间距 */
+@media (min-width: 1760px) {
+    :root {
+        --content-max: 1560px;
+        --page-pad-x: 40px;
+        --sidebar-width: 248px;
+        --grid-gap: 20px;
+    }
+
+    .content {
+        padding-top: 30px;
+    }
+
+    .card {
+        padding: 26px;
+    }
+
+    .bot-card {
+        padding: 22px;
+    }
+
+    .dash-card {
+        padding: 18px 22px;
+    }
+
+    .dash-kpi-card {
+        padding: 16px 18px;
+    }
+
+    .sidebar-brand {
+        padding: 8px 10px 22px;
+    }
+
+    .nav-item {
+        min-height: 42px;
+    }
+
+    .send-layout {
+        grid-template-columns: minmax(260px, 320px) minmax(0, 1120px);
+    }
+
+    .int-page:has(> .int-progress):has(> .int-focus),
+    .int-page:has(> .int-progress):has(> .int-done) {
+        grid-template-columns: minmax(260px, 320px) minmax(0, 1200px);
+    }
+}
+
+/* 超宽屏（2560 及以上） */
+@media (min-width: 2300px) {
+    :root {
+        --content-max: 1680px;
+        --page-pad-x: 48px;
+        --sidebar-width: 264px;
+        --grid-gap: 24px;
+    }
+
+    .content {
+        padding-top: 34px;
+        padding-bottom: 96px;
+    }
+
+    .card {
+        padding: 28px;
+    }
+
+    .int-focus,
+    .int-done {
+        padding: 34px;
+    }
+
+    .bot-card {
+        padding: 24px;
+    }
+
+    .dash-card {
+        padding: 22px 26px;
+    }
+
+    .dash-kpi-card {
+        padding: 18px 20px;
+    }
+
+    .dash-kpi-card .stat-value {
+        font-size: 28px;
+    }
+
+    .page-head,
+    .int-page-head {
+        margin-bottom: 24px;
+    }
+
+    .send-layout {
+        grid-template-columns: minmax(280px, 340px) minmax(0, 1240px);
+    }
+
+    .int-page:has(> .int-progress):has(> .int-focus),
+    .int-page:has(> .int-progress):has(> .int-done) {
+        grid-template-columns: minmax(280px, 340px) minmax(0, 1320px);
+    }
+}
+
+/* 4K 宽屏（3200 及以上）：进一步舒展字号、边距与留白 */
+@media (min-width: 3200px) {
+    :root {
+        --content-max: 1840px;
+        --page-pad-x: 56px;
+        --sidebar-width: 272px;
+    }
+
+    .content {
+        padding-top: 38px;
+        padding-bottom: 104px;
+    }
+
+    .page-head h1,
+    .int-page-head h1 {
+        font-size: 30px;
+    }
+
+    .send-layout {
+        grid-template-columns: minmax(300px, 360px) minmax(0, 1320px);
+    }
+
+    .int-page:has(> .int-progress):has(> .int-focus),
+    .int-page:has(> .int-progress):has(> .int-done) {
+        grid-template-columns: minmax(300px, 380px) minmax(0, 1400px);
+    }
+}
