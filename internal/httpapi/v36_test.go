@@ -25,10 +25,11 @@ func TestMessageSourceMetadata(t *testing.T) {
 	}
 	extraKey := decodeMap(t, data)["sendkey"].(string)
 
-	// 1) 兼容 WeComChan 路径推送：应记录 API 来源、令牌名、渠道、真实客户端 IP 与 UA。
+	// 1) 兼容 WeComChan 路径推送：应记录 API 来源、令牌名、渠道、ESA 提供的权威客户端 IP 与 UA；客户端伪造的 XFF 必须忽略。
 	compatHeaders := map[string]string{
-		"X-Forwarded-For": "203.0.113.9, 10.0.0.2",
-		"User-Agent":      "NAS-Agent/1.2",
+		"Ali-Real-Client-IP": "203.0.113.9",
+		"X-Forwarded-For":    "198.51.100.99, 10.0.0.2",
+		"User-Agent":         "NAS-Agent/1.2",
 	}
 	resp, data = e.do("GET", "/notify?sendkey="+url.QueryEscape(extraKey)+"&msg="+url.QueryEscape("NAS 备份完成"), nil, false, compatHeaders)
 	if resp.StatusCode != http.StatusOK {
@@ -48,9 +49,10 @@ func TestMessageSourceMetadata(t *testing.T) {
 
 	// 2) JSON API 推送：主 sendkey 与 JSON 渠道、IP、UA 同样落库。
 	apiHeaders := map[string]string{
-		"Authorization":   "Bearer " + sendKey,
-		"X-Forwarded-For": "198.51.100.7",
-		"User-Agent":      "CloudServer/9.0",
+		"Authorization":       "Bearer " + sendKey,
+		"Ali-Real-Client-IP": "198.51.100.7",
+		"X-Forwarded-For":     "203.0.113.77",
+		"User-Agent":          "CloudServer/9.0",
 	}
 	resp, data = e.do("POST", "/api/v1/send", map[string]any{"msg": "云服务器告警"}, false, apiHeaders)
 	if resp.StatusCode != http.StatusOK {
@@ -69,7 +71,7 @@ func TestMessageSourceMetadata(t *testing.T) {
 	}
 
 	// 3) 系统内测试发送：来源应为 test，并记录操作人、IP 与 UA。
-	testHeaders := map[string]string{"X-Forwarded-For": "192.0.2.55", "User-Agent": "AdminBrowser/1.0"}
+	testHeaders := map[string]string{"Ali-Real-Client-IP": "192.0.2.55", "X-Forwarded-For": "198.51.100.88", "User-Agent": "AdminBrowser/1.0"}
 	resp, data = e.do("POST", "/api/admin/bot/test-send", map[string]string{"msg": "测试发送"}, true, testHeaders)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("测试发送失败: %d %s", resp.StatusCode, string(data))

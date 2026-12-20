@@ -467,25 +467,38 @@ func (s *Server) isHTTPS(r *http.Request) bool {
 	return false
 }
 
-// clientIP 提取客户端 IP：优先取 X-Forwarded-For 第一项（ESA 会写入真实客户端 IP）。
+// clientIP 返回审计、限流与访问日志使用的客户端 IP。
+//
+// 只有直连对端是本机或内网反代时才读取代理头，绝不采信客户端可自带的
+// X-Forwarded-For 首项或末项：测试证实公网请求注入该头会污染日志。
+// 优先使用 ESA 托管转换在边缘覆盖写入的 Ali-Real-Client-IP；缺失或格式
+// 非法时退回本机 Nginx 无条件写入的 X-Real-IP；再无则使用直连对端。
+// 内网反代的部署约束见 docker-compose.yml（仅发布到 127.0.0.1）。
 //
 // 参数：r 为请求。
-// 返回值：IP 字符串。
+// 返回值：IP 字符串（未带端口）。
 func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		first := strings.TrimSpace(strings.Split(xff, ",")[0])
-		if net.ParseIP(first) != nil {
-			return first
-		}
-	}
-	if xr := strings.TrimSpace(r.Header.Get("X-Real-IP")); xr != "" && net.ParseIP(xr) != nil {
-		return xr
-	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil {
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	host = strings.TrimSpace(strings.Trim(host, "[]"))
+	ip := net.ParseIP(host)
+	if ip == nil {
 		return host
 	}
-	return r.RemoteAddr
+	if !ip.IsLoopback() && !ip.IsPrivate() && !ip.IsLinkLocalUnicast() {
+		return ip.String()
+	}
+	// 直连对端是可信反代：仅接受单一、合法的 IP 头，避免夹带整条伪造链。
+	for _, name := range []string{"Ali-Real-Client-IP", "X-Real-IP"} {
+		if value := strings.TrimSpace(r.Header.Get(name)); value != "" {
+			if forwarded := net.ParseIP(value); forwarded != nil {
+				return forwarded.String()
+			}
+		}
+	}
+	return ip.String()
 }
 
 // requestBaseURL 返回站点根地址：优先使用 PUBLIC_BASE_URL，其次用 X-Forwarded-Host/Proto，最后回退到请求 Host。
