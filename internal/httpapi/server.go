@@ -353,6 +353,11 @@ func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request, name string)
 	}
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Cache-Control", "no-cache")
+	// 内容哈希命名的 Service Worker 放在 /assets/ 下以获得长期缓存，
+	// 仍须显式允许它接管根作用域；注册时由 theme.<hash>.js 指向本次构建文件。
+	if strings.HasPrefix(name, "sw.") && strings.HasSuffix(name, ".js") {
+		w.Header().Set("Service-Worker-Allowed", "/")
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }

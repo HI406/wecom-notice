@@ -1,13 +1,13 @@
 /* 消息中转站 Service Worker：缓存静态外壳与资源，支持离线打开已访问页面与 PWA 安装。 */
 'use strict';
 
-var CACHE_NAME = 'wecom-shell-v2';
+var CACHE_NAME = 'wecom-shell-v3';
 var CORE_ASSETS = [
   '/manifest.webmanifest',
-  '/assets/icon-192.png',
-  '/assets/icon-512.png',
-  '/assets/icon-maskable-512.png',
-  '/assets/apple-touch-icon.png'
+  '/assets/icon-192.27279065e5.png',
+  '/assets/icon-512.d5bc24d610.png',
+  '/assets/icon-maskable-512.8cb712eb91.png',
+  '/assets/apple-touch-icon.dd2ebab6fd.png',
 ];
 
 // 安装阶段：尽量预缓存核心图标与清单；单个失败不影响 Service Worker 生效。

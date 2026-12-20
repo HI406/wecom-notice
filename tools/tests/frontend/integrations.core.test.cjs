@@ -88,6 +88,22 @@ test('发布资产与模板一致：内容哈希、无重复版本、无旧模�
   }
   assert.ok(fs.existsSync(path.join(staticDir,'sw.js')),'service worker exists');
   assert.ok(fs.existsSync(path.join(staticDir,'icon-192.png')) && fs.existsSync(path.join(staticDir,'icon-512.png')),'PWA icons exist');
+  // 边缘缓存忽略查询参数：图标必须使用带内容摘要的新文件名，离线预缓存与注册脚本必须指向同一批文件。
+  const manifest=JSON.parse(fs.readFileSync(path.join(staticDir,'manifest.webmanifest'),'utf8'));
+  const icons=manifest.icons.map(i=>i.src);
+  for(const ref of icons.concat('/assets/apple-touch-icon.dd2ebab6fd.png')){
+    const m=ref.match(/^\/assets\/([a-z0-9-]+)\.([0-9a-f]{10})\.png$/); assert.ok(m,'versioned icon '+ref);
+    const bytes=fs.readFileSync(path.join(staticDir,m[1]+'.'+m[2]+'.png'));
+    assert.equal(crypto.createHash('sha256').update(bytes).digest('hex').slice(0,10),m[2]);
+    assert.deepEqual(bytes,fs.readFileSync(path.join(staticDir,m[1]+'.png')),'hashed icon matches canonical bytes');
+  }
+  const builtTheme=htmlList[0].match(/src="\/assets\/(theme\.[0-9a-f]{10}\.js)"/)[1];
+  const builtThemeText=fs.readFileSync(path.join(staticDir,builtTheme),'utf8');
+  const swRef=(builtThemeText.match(/'\/assets\/(sw\.[0-9a-f]{10}\.js)'/)||[])[1]; assert.ok(swRef,'worker registered by content-addressed URL');
+  assert.equal(builtThemeText.includes('__SW_HASH__'),false);
+  const swBytes=fs.readFileSync(path.join(staticDir,swRef)); assert.equal(crypto.createHash('sha256').update(swBytes).digest('hex').slice(0,10),swRef.split('.')[1]);
+  const swText=swBytes.toString('utf8'); assert.ok(swText.includes("var CACHE_NAME = 'wecom-shell-v3'"));
+  for(const p of ['/manifest.webmanifest',...icons,'/assets/apple-touch-icon.dd2ebab6fd.png']) assert.ok(swText.includes("'"+p+"'"),'worker precaches '+p);
 });
 
 test('手机端引导不把内部配置名冒充为微信实际会话名，拉取命令使用当前站点', () => {

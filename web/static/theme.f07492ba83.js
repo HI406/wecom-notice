@@ -295,7 +295,9 @@
   function registerServiceWorker() {
     if (!('serviceWorker' in root.navigator)) return;
     try {
-      root.navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function (err) {
+      // 构建器把 8d39895aac 替换为本次 Service Worker 的内容摘要。
+      // 根路径 /sw.js 会被旧版 CDN 缓存，版本化路径可让已安装 PWA 及时更新。
+      root.navigator.serviceWorker.register('/assets/sw.8d39895aac.js', { scope: '/' }).catch(function (err) {
         console.warn('Service Worker 注册失败（不影响正常使用）', err);
       });
     } catch (e) {

@@ -127,11 +127,17 @@ export async function runSmoke({ baseUrl, localRoot = ROOT, fetchImpl = globalTh
   });
 
   await check('service-worker', async () => {
-    const { response, bytes } = await getOk('/sw.js');
-    expect((response.headers.get('content-type') || '').includes('javascript'), '/sw.js Content-Type 不是 JavaScript');
-    expect(response.headers.get('service-worker-allowed') === '/', '/sw.js 缺少 Service-Worker-Allowed: /');
-    expect(bytes.length > 0, '/sw.js 为空');
-    return 'Service Worker 可读取且作用域响应头正确';
+    const themeRef = extractRootRefs(signinHtml).find((ref) => /^\/assets\/theme\.[0-9a-f]{10}\.js$/.test(ref));
+    expect(themeRef, '登录页缺少带内容哈希的主题脚本');
+    const themeText = await fs.readFile(path.join(localRoot, 'web', 'static', path.posix.basename(themeRef)), 'utf8');
+    const swRef = (themeText.match(/['"](\/assets\/sw\.[0-9a-f]{10}\.js)['"]/) || [])[1];
+    expect(swRef, '主题脚本未注册内容哈希路径的 Service Worker');
+    const localWorker = await fs.readFile(path.join(localRoot, 'web', 'static', path.posix.basename(swRef)));
+    const { response, bytes } = await getOk(swRef);
+    expect((response.headers.get('content-type') || '').includes('javascript'), swRef + ' Content-Type 不是 JavaScript');
+    expect(response.headers.get('service-worker-allowed') === '/', swRef + ' 缺少 Service-Worker-Allowed: /');
+    expect(bytes.length > 0 && sha256(bytes) === sha256(localWorker), '公开 Service Worker 与本地内容不一致（可能仍命中旧缓存）');
+    return '内容哈希 Service Worker 可读取、与本地一致且作用域响应头正确';
   });
 
   return { ok: checks.every((item) => item.ok), base, checked: checks.length, passed: checks.filter((item) => item.ok).length, checks };

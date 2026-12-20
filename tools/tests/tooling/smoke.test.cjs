@@ -29,7 +29,10 @@ function buildFixture(options = {}) {
   add('/healthz', JSON.stringify({ status: 'ok', version: '1.0.0' }), { 'content-type': 'application/json' });
   const captcha = { configured: true, enabled: true, devBypass: false, prefix: 'test-prefix', sceneId: 'test-scene', region: 'cn', ...(options.captcha || {}) };
   add('/api/public/captcha-config', JSON.stringify(captcha), { 'content-type': 'application/json' });
-  add('/sw.js', fs.readFileSync(path.join(root, 'web/static/sw.js')), { 'content-type': 'text/javascript; charset=utf-8', 'service-worker-allowed': '/' });
+  const themeRef = refs.find((ref) => /\/assets\/theme\.[0-9a-f]{10}\.js$/.test(ref));
+  const themeText = fs.readFileSync(path.join(root, 'web/static', path.posix.basename(themeRef)), 'utf8');
+  const swRef = themeText.match(/['"](\/assets\/sw\.[0-9a-f]{10}\.js)['"]/)[1];
+  add(swRef, fs.readFileSync(path.join(root, 'web/static', path.posix.basename(swRef))), { 'content-type': 'text/javascript; charset=utf-8', 'service-worker-allowed': '/' });
   return async (input) => {
     const pathname = new URL(input).pathname;
     const item = map.get(pathname);
