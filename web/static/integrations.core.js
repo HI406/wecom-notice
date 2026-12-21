@@ -8,6 +8,9 @@
   'use strict';
 
   var MAX_TEXT_BYTES = 2048;
+  var MAX_MARKDOWN_BYTES = 4096;
+  var PUSH_METHODS = ['POST', 'GET'];
+  var PUSH_MSG_TYPES = ['text', 'markdown', 'image', 'textcard'];
 
   function utf8Length(text) {
     return new TextEncoder().encode(String(text || '')).length;
@@ -28,21 +31,156 @@
     return { ok: true, value: value };
   }
 
+  function normalizePushMethod(method) {
+    return String(method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST';
+  }
+
+  function normalizePushMsgType(type) {
+    var value = String(type || 'text').toLowerCase();
+    return PUSH_MSG_TYPES.indexOf(value) >= 0 ? value : 'text';
+  }
+
+  function firstValue(obj, keys, fallback) {
+    obj = obj || {};
+    for (var i = 0; i < keys.length; i++) {
+      if (obj[keys[i]] !== undefined && obj[keys[i]] !== null) return obj[keys[i]];
+    }
+    return fallback === undefined ? '' : fallback;
+  }
+
+  // 兼容旧调用：第三参既可传纯文本，也可传包含 method/msgType/字段的对象。
+  function pushOptions(message, opts) {
+    var base = opts && typeof opts === 'object' ? opts : {};
+    if (message && typeof message === 'object') {
+      var merged = {};
+      Object.keys(message).forEach(function (k) { merged[k] = message[k]; });
+      Object.keys(base).forEach(function (k) { merged[k] = base[k]; });
+      return merged;
+    }
+    var out = {};
+    Object.keys(base).forEach(function (k) { out[k] = base[k]; });
+    if (message !== undefined && message !== null) out.message = String(message);
+    return out;
+  }
+
   function buildPushPayload(sendkey, message) {
     return { sendkey: String(sendkey), msg: String(message), msg_type: 'text' };
   }
 
-  function buildPushConfig(pushUrl, sendkey, message) {
-    var payload = buildPushPayload(sendkey, message);
+  // 按消息类型组装推送参数（POST 写入 JSON 体，GET 拼到查询串）。
+  function buildPushParams(sendkey, message, opts) {
+    var o = pushOptions(message, opts);
+    var msgType = normalizePushMsgType(firstValue(o, ['msgType', 'msg_type'], 'text'));
+    var key = String(sendkey === undefined || sendkey === null ? '' : sendkey);
+    var params;
+    if (msgType === 'text') {
+      params = buildPushPayload(key, firstValue(o, ['message', 'msg'], ''));
+    } else if (msgType === 'markdown') {
+      params = { sendkey: key, msg: String(firstValue(o, ['message', 'msg'], '')), msg_type: 'markdown' };
+    } else if (msgType === 'image') {
+      params = { sendkey: key, msg_type: 'image' };
+      var imageUrl = String(firstValue(o, ['imageUrl', 'image_url'], '')).trim();
+      var imageBase64 = String(firstValue(o, ['imageBase64', 'image_base64'], '')).trim();
+      if (imageUrl) params.image_url = imageUrl;
+      if (imageBase64) params.image_base64 = imageBase64;
+    } else {
+      params = { sendkey: key, msg_type: 'textcard' };
+      var title = String(firstValue(o, ['cardTitle', 'title'], '')).trim();
+      var desc = String(firstValue(o, ['cardDesc', 'description'], '')).trim();
+      var cardUrl = String(firstValue(o, ['cardUrl', 'url'], '')).trim();
+      var btn = String(firstValue(o, ['cardBtn', 'btntxt'], '')).trim() || '详情';
+      if (title) params.title = title;
+      if (desc) params.description = desc;
+      if (cardUrl) params.url = cardUrl;
+      params.btntxt = btn;
+    }
+    ['touser', 'toparty', 'totag'].forEach(function (k) {
+      var v = String(firstValue(o, [k], '')).trim();
+      if (v) params[k] = v;
+    });
+    return params;
+  }
+
+  // 将参数编码为查询串（使用 %20 而不是 +，复制到脚本/浏览器更直观）。
+  function appendPushQuery(url, params) {
+    var raw = String(url || '');
+    var hash = '';
+    var hashIndex = raw.indexOf('#');
+    if (hashIndex >= 0) { hash = raw.slice(hashIndex); raw = raw.slice(0, hashIndex); }
+    var parts = [];
+    Object.keys(params || {}).forEach(function (k) {
+      var v = params[k];
+      if (v === undefined || v === null) return;
+      parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(v)));
+    });
+    if (!parts.length) return raw + hash;
+    return raw + (raw.indexOf('?') >= 0 ? '&' : '?') + parts.join('&') + hash;
+  }
+
+  // 生成“完整推送配置”示例：POST 展示请求头与 JSON 体，GET 展示带查询参数的 URL。
+  function buildPushConfig(pushUrl, sendkey, message, opts) {
+    var o = pushOptions(message, opts);
+    var method = normalizePushMethod(o.method);
+    var payload = buildPushParams(sendkey, o);
+    var baseUrl = String(pushUrl);
+    if (method === 'GET') {
+      var getUrl = appendPushQuery(baseUrl, payload);
+      return {
+        method: 'GET',
+        url: getUrl,
+        baseUrl: baseUrl,
+        headers: {},
+        payload: payload,
+        query: payload,
+        body: '',
+        text: 'GET ' + getUrl
+      };
+    }
     var body = JSON.stringify(payload, null, 2);
     return {
       method: 'POST',
-      url: String(pushUrl),
+      url: baseUrl,
+      baseUrl: baseUrl,
       headers: { 'Content-Type': 'application/json' },
       payload: payload,
+      query: null,
       body: body,
-      text: 'POST ' + String(pushUrl) + '\nContent-Type: application/json\n\n' + body
+      text: 'POST ' + baseUrl + '\nContent-Type: application/json\n\n' + body
     };
+  }
+
+  // 校验向导中选择的消息类型与对应字段，返回规范化后的值供示例与真实测试复用。
+  function validatePushMessage(type, fields) {
+    var msgType = normalizePushMsgType(type);
+    var f = fields || {};
+    if (msgType === 'text' || msgType === 'markdown') {
+      var value = String(firstValue(f, ['message', 'msg'], '')).trim();
+      if (!value) return { ok: false, msgType: msgType, message: msgType === 'markdown' ? '请填写要通知的 Markdown 内容。' : '请填写要通知的内容。' };
+      var bytes = utf8Length(value);
+      var limit = msgType === 'markdown' ? MAX_MARKDOWN_BYTES : MAX_TEXT_BYTES;
+      if (bytes > limit) return { ok: false, msgType: msgType, bytes: bytes, message: '内容太长：当前 ' + bytes + ' 字节，最多 ' + limit + ' 字节。请精简后再试。' };
+      return { ok: true, msgType: msgType, value: { msgType: msgType, message: value, msg: value }, bytes: bytes };
+    }
+    if (msgType === 'image') {
+      var imageUrl = String(firstValue(f, ['imageUrl', 'image_url'], '')).trim();
+      if (!imageUrl) return { ok: false, msgType: msgType, message: '请填写图片 URL，例如 https://example.com/pic.png。' };
+      var parsed;
+      try { parsed = new URL(imageUrl); } catch (e) { return { ok: false, msgType: msgType, message: '图片 URL 格式不对，应以 http:// 或 https:// 开头。' }; }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { ok: false, msgType: msgType, message: '图片 URL 只支持 http:// 或 https://。' };
+      return { ok: true, msgType: msgType, value: { msgType: msgType, imageUrl: imageUrl, image_url: imageUrl } };
+    }
+    var title = String(firstValue(f, ['cardTitle', 'title'], '')).trim();
+    var desc = String(firstValue(f, ['cardDesc', 'description'], '')).trim();
+    var cardUrl = String(firstValue(f, ['cardUrl', 'url'], '')).trim();
+    var btn = String(firstValue(f, ['cardBtn', 'btntxt'], '')).trim() || '详情';
+    if (!title) return { ok: false, msgType: msgType, message: '请填写链接卡片标题。' };
+    if (Array.from(title).length > 128) return { ok: false, msgType: msgType, message: '卡片标题最多 128 个字符，请缩短一点。' };
+    if (!cardUrl) return { ok: false, msgType: msgType, message: '请填写链接卡片的跳转链接。' };
+    if (!/^https?:\/\//i.test(cardUrl)) return { ok: false, msgType: msgType, message: '跳转链接必须以 http:// 或 https:// 开头。' };
+    if (cardUrl.length > 2048) return { ok: false, msgType: msgType, message: '跳转链接最多 2048 个字符，请缩短一点。' };
+    if (Array.from(desc).length > 512) return { ok: false, msgType: msgType, message: '卡片描述最多 512 个字符，请精简一点。' };
+    if (Array.from(btn).length > 4) return { ok: false, msgType: msgType, message: '按钮文字最多 4 个字。' };
+    return { ok: true, msgType: msgType, value: { msgType: msgType, cardTitle: title, title: title, cardDesc: desc, description: desc, cardUrl: cardUrl, url: cardUrl, cardBtn: btn, btntxt: btn } };
   }
 
   function sameOriginPath(url, origin) {
@@ -51,13 +189,12 @@
     return u.pathname + u.search;
   }
 
-  function buildSendRequest(pushUrl, sendkey, message) {
-    return {
-      path: sameOriginPath(pushUrl),
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(buildPushPayload(sendkey, message))
-    };
+  // 由完整配置生成真实同源请求：GET 使用拼接好查询串的路径，POST 使用紧凑 JSON 请求体。
+  function buildSendRequest(pushUrl, sendkey, message, opts) {
+    var cfg = buildPushConfig(pushUrl, sendkey, message, opts);
+    var req = { path: sameOriginPath(cfg.url), method: cfg.method, headers: cfg.headers };
+    if (cfg.method !== 'GET') req.body = JSON.stringify(cfg.payload);
+    return req;
   }
 
   function rawMessage(data, status) {
@@ -154,8 +291,11 @@
   }
 
   return {
-    MAX_TEXT_BYTES: MAX_TEXT_BYTES,
+    MAX_TEXT_BYTES: MAX_TEXT_BYTES, MAX_MARKDOWN_BYTES: MAX_MARKDOWN_BYTES,
+    PUSH_METHODS: PUSH_METHODS, PUSH_MSG_TYPES: PUSH_MSG_TYPES,
     utf8Length: utf8Length, validateMessage: validateMessage, validateKeyName: validateKeyName,
+    normalizePushMethod: normalizePushMethod, normalizePushMsgType: normalizePushMsgType,
+    validatePushMessage: validatePushMessage, buildPushParams: buildPushParams, appendPushQuery: appendPushQuery,
     buildPushPayload: buildPushPayload, buildPushConfig: buildPushConfig, sameOriginPath: sameOriginPath,
     buildSendRequest: buildSendRequest, classifySendResult: classifySendResult,
     classifySourceMessage: classifySourceMessage, maxMessageId: maxMessageId, newestExternalMessage: newestExternalMessage,

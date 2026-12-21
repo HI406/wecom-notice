@@ -114,6 +114,7 @@
     text: '<path d="M5 6h14M5 11h14M5 16h9"/>',
     markdown: '<path d="M8 8 4 12l4 4M16 8l4 4-4 4M13.5 5l-3 14"/>',
     bot: '<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4M8.5 12.5v.3M15.5 12.5v.3M9 16.5h6"/>',
+    code: '<path d="m8 6-5 6 5 6M16 6l5 6-5 6M14 4l-4 16"/>',
     github: '<path fill="currentColor" stroke="none" d="M12 .8A11.2 11.2 0 0 0 8.46 22.6c.56.1.77-.24.77-.54v-2.1c-3.12.68-3.78-1.32-3.78-1.32-.51-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.69.08-.69 1.13.08 1.72 1.16 1.72 1.16 1 .1 1.54-.72 1.54-.72.97-1.65 2.55-1.18 3.17-.9.1-.7.39-1.18.71-1.45-2.49-.28-5.1-1.24-5.1-5.54 0-1.22.44-2.22 1.16-3-.12-.28-.5-1.42.11-2.96 0 0 .94-.3 3.08 1.15a10.7 10.7 0 0 1 5.6 0c2.14-1.45 3.08-1.15 3.08-1.15.61 1.54.23 2.68.11 2.96.72.78 1.16 1.78 1.16 3 0 4.31-2.62 5.26-5.11 5.54.4.35.76 1.03.76 2.08v3.08c0 .3.2.65.78.54A11.2 11.2 0 0 0 12 .8z"/>'
   };
 
@@ -611,25 +612,76 @@
     var heroTitle = m.direction === 'in'
       ? '收到来自 ' + (m.sender || '未知发送方') + ' 的消息'
       : '发送给 ' + (m.sender || '默认接收对象') + ' 的消息';
+    var rawJsonText = '';
+    try { rawJsonText = JSON.stringify(m, null, 2); } catch (e) { rawJsonText = String(m); }
+    var tabsHtml = '<div class="msg-detail-tabs" role="tablist" aria-label="消息详情视图">' +
+      '<button type="button" class="msg-detail-tab active" id="msg-tab-friendly" role="tab" aria-selected="true" aria-controls="msg-pane-friendly" tabindex="0">' + icon('eye', 15) + '<span>友好视图</span></button>' +
+      '<button type="button" class="msg-detail-tab" id="msg-tab-raw" role="tab" aria-selected="false" aria-controls="msg-pane-raw" tabindex="-1">' + icon('code', 15) + '<span>原始数据</span></button>' +
+      '</div>';
+    var friendlyHtml = '<div class="msg-detail-pane" id="msg-pane-friendly" role="tabpanel" aria-labelledby="msg-tab-friendly">' +
+      '<section class="msg-detail-section"><div class="msg-section-title">' + icon('chat', 16) + '<span>消息内容</span></div>' +
+      '<div class="msg-content-box">' + esc(content || '（空）') + '</div>' + previewHTML + '<div id="detail-thread"></div></section>' +
+      '<section class="msg-detail-section"><div class="msg-section-title">' + icon('info', 16) + '<span>基本信息</span></div>' + renderKvRows(baseRows) + '</section>' +
+      '<section class="msg-detail-section"><div class="msg-section-title">' + icon('shield', 16) + '<span>来源与投递</span></div>' + renderKvRows(sourceRows) + '</section>' +
+      (extraRows.length ? '<section class="msg-detail-section"><div class="msg-section-title">' + icon('tag', 16) + '<span>附加信息</span></div>' + renderKvRows(extraRows) + '</section>' : '') +
+      (m.extra && !(m.msg_type === 'textcard') ? '<section class="msg-detail-section"><div class="msg-section-title">' + icon('text', 16) + '<span>原始附加数据</span></div><div class="msg-raw-box">' + esc(m.extra) + '</div></section>' : '') +
+      '</div>';
+    var rawPaneHtml = '<div class="msg-detail-pane" id="msg-pane-raw" role="tabpanel" aria-labelledby="msg-tab-raw" hidden>' +
+      '<div class="msg-detail-raw-head"><div class="msg-section-title">' + icon('code', 16) + '<span>原始数据（JSON）</span></div>' +
+      '<button type="button" class="btn btn-soft btn-sm" id="msg-raw-copy">' + icon('copy', 14) + '<span>复制原始数据</span></button></div>' +
+      '<p class="msg-detail-raw-note" id="msg-raw-note">以下为消息接口返回的原始 JSON 数据，便于调试字段、对照文档或学习接口结构。</p>' +
+      '<pre class="msg-raw-json" id="msg-raw-json" tabindex="0" aria-label="消息原始数据">' + esc(rawJsonText) + '</pre>' +
+      '</div>';
     var html = '<div class="msg-detail-hero ' + (m.direction === 'in' ? 'is-in' : 'is-out') + '">' +
       '<span class="msg-detail-hero-icon">' + icon(m.direction === 'in' ? 'inbox' : 'send', 22) + '</span>' +
       '<div class="msg-detail-hero-main"><div class="msg-detail-hero-badges">' + directionBadge(m.direction) + deliveryBadge(m) +
       '<span class="msg-detail-id mono">#' + m.id + '</span></div>' +
       '<div class="msg-detail-hero-title">' + esc(heroTitle) + '</div>' +
       '<div class="msg-detail-hero-meta">' + icon('clock', 14) + '<span>' + esc(fmtTime(m.created_at)) + '</span><span class="dot">·</span>' + icon('bot', 14) + '<span>' + esc(m.bot_name || m.bot_route || '—') + '</span></div></div></div>' +
-      '<section class="msg-detail-section"><div class="msg-section-title">' + icon('chat', 16) + '<span>消息内容</span></div>' +
-      '<div class="msg-content-box">' + esc(content || '（空）') + '</div>' + previewHTML + '<div id="detail-thread"></div></section>' +
-      '<section class="msg-detail-section"><div class="msg-section-title">' + icon('info', 16) + '<span>基本信息</span></div>' + renderKvRows(baseRows) + '</section>' +
-      '<section class="msg-detail-section"><div class="msg-section-title">' + icon('shield', 16) + '<span>来源与投递</span></div>' + renderKvRows(sourceRows) + '</section>' +
-      (extraRows.length ? '<section class="msg-detail-section"><div class="msg-section-title">' + icon('tag', 16) + '<span>附加信息</span></div>' + renderKvRows(extraRows) + '</section>' : '') +
-      (m.extra && !(m.msg_type === 'textcard') ? '<section class="msg-detail-section"><div class="msg-section-title">' + icon('text', 16) + '<span>原始附加数据</span></div><div class="msg-raw-box">' + esc(m.extra) + '</div></section>' : '');
+      tabsHtml + friendlyHtml + rawPaneHtml;
     var footer = '<button class="btn btn-ghost" type="button" data-modal-close>关闭</button>';
     if (state.user.role === 'admin' && m.direction === 'in' && m.delivery_id && m.delivery_status === 'failed') {
       footer += '<button class="btn btn-primary" type="button" id="detail-retry-btn">重新转发</button>';
     }
     openModal({ title: '消息详情', bodyHtml: html, footerHtml: footer, wide: true });
-    // 异步加载关联消息（命中的自动回复 / 回复指向的原消息）。
+    // 页签切换：友好视图保持原有分组摘要；原始数据展示完整 JSON，供调试与学习使用。
+    var tabFriendly = document.getElementById('msg-tab-friendly');
+    var tabRaw = document.getElementById('msg-tab-raw');
+    var paneFriendly = document.getElementById('msg-pane-friendly');
+    var paneRaw = document.getElementById('msg-pane-raw');
+    function activateDetailTab(name, focus) {
+      var raw = name === 'raw';
+      if (tabFriendly && tabRaw && paneFriendly && paneRaw) {
+        tabFriendly.classList.toggle('active', !raw);
+        tabRaw.classList.toggle('active', raw);
+        tabFriendly.setAttribute('aria-selected', raw ? 'false' : 'true');
+        tabRaw.setAttribute('aria-selected', raw ? 'true' : 'false');
+        tabFriendly.tabIndex = raw ? -1 : 0;
+        tabRaw.tabIndex = raw ? 0 : -1;
+        paneFriendly.hidden = raw;
+        paneRaw.hidden = !raw;
+        if (focus) (raw ? tabRaw : tabFriendly).focus();
+      }
+    }
+    if (tabFriendly) tabFriendly.addEventListener('click', function () { activateDetailTab('friendly', false); });
+    if (tabRaw) tabRaw.addEventListener('click', function () { activateDetailTab('raw', false); });
+    [tabFriendly, tabRaw].forEach(function (tab) {
+      if (!tab) return;
+      tab.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); activateDetailTab(tab === tabFriendly ? 'raw' : 'friendly', true); }
+        else if (e.key === 'Home') { e.preventDefault(); activateDetailTab('friendly', true); }
+        else if (e.key === 'End') { e.preventDefault(); activateDetailTab('raw', true); }
+      });
+    });
+    var rawCopyBtn = document.getElementById('msg-raw-copy');
+    if (rawCopyBtn) rawCopyBtn.addEventListener('click', function () { copyText(rawJsonText || ''); });
+    // 异步加载完整消息详情（关联消息 + 原始数据完整字段）。
     api('/api/admin/messages/' + m.id).then(function (detail) {
+      try { rawJsonText = JSON.stringify(detail, null, 2); } catch (e) { rawJsonText = String(detail); }
+      var rawEl = document.getElementById('msg-raw-json');
+      if (rawEl) rawEl.textContent = rawJsonText;
+      var rawNote = document.getElementById('msg-raw-note');
+      if (rawNote) rawNote.textContent = '以下为 GET /api/admin/messages/' + m.id + ' 返回的完整原始 JSON（含关联消息字段），便于调试字段、对照文档或学习接口结构。';
       var threadBox = document.getElementById('detail-thread');
       if (!threadBox) return;
       var related = [];
@@ -640,7 +692,10 @@
         return '<div class="mt-12"><div class="msg-inline-label">' + icon('link', 14) + '<span>' + esc(item.label) + ' · ' + esc(fmtTime(item.msg.created_at)) + '</span></div>' +
           '<div class="msg-content-box">' + esc(item.msg.content || '（空）') + '</div></div>';
       }).join('');
-    }).catch(function () {});
+    }).catch(function () {
+      var rawNote = document.getElementById('msg-raw-note');
+      if (rawNote) rawNote.textContent = '未能加载完整详情，以下展示的是消息列表返回的原始数据。';
+    });
     var retryBtn = document.getElementById('detail-retry-btn');
     if (retryBtn) {
       retryBtn.addEventListener('click', async function () {
@@ -1814,14 +1869,22 @@
       '<div class="send-type-list" id="send-type-list" role="group" aria-label="消息类型">' + sendTypeOptions + '</div>' +
       '<p class="hint send-type-hint" id="send-type-hint">' + sendTypes[0].hint + '</p></div>' +
       '</div>' +
+      '<div class="send-main">' +
       '<div class="card send-card">' +
       '<div class="card-head"><div><h3 class="card-title">发一条消息</h3><p class="card-sub">' + (isAdmin ? '默认发往：' + esc(defaultTo) + '，也可以在下面临时指定接收人。' : '消息会通过机器人发到你的微信。') + '</p></div></div>' +
       botSelect +
+      '<div class="send-method-row">' +
+      '<div class="send-method-copy"><span class="send-method-icon">' + icon('code', 16) + '</span><div><strong>调用方式</strong><small>选择本次发送使用的 HTTP 方法</small></div></div>' +
+      '<div class="segmented send-method-seg" id="send-method-seg" role="group" aria-label="调用方式">' +
+      '<button type="button" data-send-method="POST" class="active" aria-pressed="true">POST</button>' +
+      '<button type="button" data-send-method="GET" aria-pressed="false">GET</button></div>' +
+      '</div>' +
+      '<p class="hint send-method-hint" id="send-method-hint">POST：参数放在 JSON 请求体里；GET：参数拼在 URL 查询字符串里。</p>' +
       '<div id="send-text-panel"><div class="field"><label for="send-msg">消息内容</label><textarea class="textarea" id="send-msg" placeholder="输入要推送到微信的内容…" maxlength="4096"></textarea><p class="hint" id="send-len-hint">0 个字符（文本最多 2048 字节，Markdown 最多 4096 字节）</p></div></div>' +
       '<div id="send-image-panel" style="display:none">' +
       '<div class="field"><label for="send-image-file">上传图片（JPEG / PNG，最大 2MB）</label><input class="input" type="file" id="send-image-file" accept="image/jpeg,image/png"></div>' +
       '<div class="field"><label for="send-image-url">或填写图片 URL</label><input class="input mono" id="send-image-url" placeholder="https://example.com/pic.png"></div>' +
-      '<p class="hint">图片会先上传到企业微信临时素材再发送；远程 URL 会做内网地址拦截，且只允许 JPEG / PNG。</p>' +
+      '<p class="hint">图片会先上传到企业微信临时素材再发送；远程 URL 会做内网地址拦截，且只允许 JPEG / PNG。GET 方式只支持图片 URL。</p>' +
       '<div id="send-image-preview" class="media-preview mt-12"></div></div>' +
       '<div id="send-textcard-panel" style="display:none">' +
       '<div class="field"><label for="send-card-title">卡片标题</label><input class="input" id="send-card-title" maxlength="128" placeholder="例如：服务器告警通知"></div>' +
@@ -1839,8 +1902,17 @@
       '<div id="send-result" class="mt-12"></div>' +
       '<div class="send-tips">' +
       '<p>' + icon('info', 15) + '<span>脚本 / 程序也可以推送：调用 <span class="mono">GET/POST /' + esc(routeSuffix) + '</span>，带上 <span class="mono">sendkey</span> 和 <span class="mono">msg</span> 参数即可兼容原来的 WeComchan 用法。</span></p>' +
-      '<p>' + icon('shield', 15) + '<span>发送成功、失败原因与来源 IP 都会保存到「消息记录」；需要生成配置示例时请到「通知接入」。</span></p>' +
-      '</div></div></div>';
+      '<p>' + icon('shield', 15) + '<span>发送成功、失败原因与来源 IP 都会保存到「消息记录」；本次调用详情示例见下方，需要完整的向导配置请到「通知接入」。</span></p>' +
+      '</div></div>' +
+      '<section class="card send-example-card" id="send-example-card" aria-labelledby="send-example-title">' +
+      '<div class="send-example-head"><div><h3 class="card-title" id="send-example-title">调用示例</h3><p class="card-sub">按上方表单实时生成；接口地址与「通知接入」里的推送地址一致，供脚本接入与调试学习使用。</p></div>' +
+      '<button type="button" class="btn btn-soft btn-sm" id="send-example-copy">' + icon('copy', 14) + '<span>复制示例</span></button></div>' +
+      '<div class="send-example-meta" id="send-example-meta"></div>' +
+      '<pre class="send-example-code" id="send-example-code" tabindex="0" aria-label="本次接口调用详情示例"></pre>' +
+      '<p class="send-example-note">' + icon('info', 14) + '<span>示例使用 <span class="mono">YOUR_SENDKEY</span> 占位；脚本接入时请替换为「通知接入」里创建的专用密钥。页面上的「发送到微信」会按当前选择的 POST / GET 方式真实调用。</span></p>' +
+      '<div class="send-example-result" id="send-last-result" hidden></div>' +
+      '</section>' +
+      '</div></div>';
 
     var botSelectEl = document.getElementById('send-bot-select');
     if (botSelectEl) {
@@ -1849,8 +1921,11 @@
         renderSendPage();
       });
     }
+    var C = window.WCIntegrationCore;
+    var sendMethod = 'POST';
     var msgType = 'text';
     var selectedImageData = '';
+    var currentExampleText = '';
     var typeList = document.getElementById('send-type-list');
     var typeHintEl = document.getElementById('send-type-hint');
     var msgEl = document.getElementById('send-msg');
@@ -1858,6 +1933,11 @@
     var textPanel = document.getElementById('send-text-panel');
     var imagePanel = document.getElementById('send-image-panel');
     var cardPanel = document.getElementById('send-textcard-panel');
+    var methodHintEl = document.getElementById('send-method-hint');
+    var exampleCodeEl = document.getElementById('send-example-code');
+    var exampleMetaEl = document.getElementById('send-example-meta');
+    var lastResultEl = document.getElementById('send-last-result');
+    var botLabel = selected ? selected.name : '当前机器人';
     var sendTypeMeta = {};
     sendTypes.forEach(function (t) { sendTypeMeta[t.type] = t; });
     function updatePanels() {
@@ -1871,6 +1951,88 @@
       hint.textContent = msgEl.value.length + ' 个字符 / ' + bytes + ' 字节（上限 ' + limit + ' 字节）';
       hint.style.color = bytes > limit ? 'var(--danger)' : '';
     }
+    function updateMethodUi() {
+      var seg = document.getElementById('send-method-seg');
+      if (seg) {
+        seg.querySelectorAll('button').forEach(function (btn) {
+          var active = btn.getAttribute('data-send-method') === sendMethod;
+          btn.classList.toggle('active', active);
+          btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+      }
+      if (methodHintEl) methodHintEl.textContent = sendMethod === 'GET' ? 'GET：参数拼在 URL 查询字符串里，不需要请求体；图片仅支持填写图片 URL。' : 'POST：参数放在 JSON 请求体里，支持上传本地图片或填写图片 URL。';
+    }
+    // 读取当前表单，生成与真实发送一致的消息字段（不含占位符）。
+    function collectFormFields() {
+      var data = { msg_type: msgType };
+      if (msgType === 'text' || msgType === 'markdown') {
+        data.msg = msgEl.value;
+      } else if (msgType === 'image') {
+        var imageUrl = document.getElementById('send-image-url').value.trim();
+        if (selectedImageData) data.image_base64 = selectedImageData;
+        else if (imageUrl) data.image_url = imageUrl;
+      } else {
+        data.title = document.getElementById('send-card-title').value.trim();
+        data.description = document.getElementById('send-card-desc').value.trim();
+        data.url = document.getElementById('send-card-url').value.trim();
+        data.btntxt = document.getElementById('send-card-btn').value.trim();
+      }
+      var to = document.getElementById('send-touser').value.trim();
+      if (to) data.touser = to;
+      var topartyEl = document.getElementById('send-toparty');
+      var totagEl = document.getElementById('send-totag');
+      var toparty = topartyEl ? topartyEl.value.trim() : '';
+      var totag = totagEl ? totagEl.value.trim() : '';
+      if (toparty) data.toparty = toparty;
+      if (totag) data.totag = totag;
+      return data;
+    }
+    // 生成底部“调用示例”的文本与元信息，随表单输入、消息类型与 POST/GET 选择实时更新。
+    function updateExample() {
+      if (!exampleCodeEl) return;
+      if (!C || typeof C.buildPushParams !== 'function') {
+        currentExampleText = '';
+        exampleCodeEl.textContent = '页面脚本未加载完整，请强制刷新后重试。';
+        if (exampleMetaEl) exampleMetaEl.innerHTML = '';
+        return;
+      }
+      var data = collectFormFields();
+      var opts = { method: sendMethod, msgType: msgType };
+      if (msgType === 'text' || msgType === 'markdown') {
+        opts.message = data.msg || '要发送的消息内容';
+      } else if (msgType === 'image') {
+        var imageUrl = document.getElementById('send-image-url').value.trim();
+        if (selectedImageData && sendMethod !== 'GET') opts.imageBase64 = '<本次上传图片的 Base64 数据，实际发送时自动填入>';
+        else opts.imageUrl = imageUrl || 'https://example.com/pic.png';
+      } else {
+        opts.cardTitle = data.title || '卡片标题';
+        opts.cardDesc = data.description || '展示在标题下方的摘要说明';
+        opts.cardUrl = data.url || 'https://example.com/detail';
+        opts.cardBtn = data.btntxt || '详情';
+      }
+      if (data.touser) opts.touser = data.touser;
+      if (data.toparty) opts.toparty = data.toparty;
+      if (data.totag) opts.totag = data.totag;
+      var params = C.buildPushParams('YOUR_SENDKEY', opts);
+      var baseUrl = location.origin + '/' + routeSuffix;
+      if (sendMethod === 'GET') {
+        currentExampleText = 'GET ' + C.appendPushQuery(baseUrl, params);
+      } else {
+        currentExampleText = 'POST ' + baseUrl + '\nContent-Type: application/json\n\n' + JSON.stringify(params, null, 2);
+      }
+      exampleCodeEl.textContent = currentExampleText;
+      var recipientParts = [];
+      if (data.touser) recipientParts.push('用户 ' + data.touser);
+      if (data.toparty) recipientParts.push('部门 ' + data.toparty);
+      if (data.totag) recipientParts.push('标签 ' + data.totag);
+      var recipientText = recipientParts.length ? recipientParts.join(' / ') : '默认（' + defaultTo + '）';
+      var metaHtml = '<span class="send-example-pill is-method">' + esc(sendMethod) + '</span>' +
+        '<span class="send-example-pill">' + esc(sendTypeMeta[msgType] ? sendTypeMeta[msgType].title : msgType) + '</span>' +
+        '<span class="send-example-pill">目标：' + esc(botLabel) + '（/' + esc(routeSuffix) + '）</span>' +
+        '<span class="send-example-pill">接收对象：' + esc(recipientText) + '</span>';
+      if (sendMethod === 'GET' && msgType === 'image' && selectedImageData) metaHtml += '<span class="send-example-pill is-warn">GET 不支持本地上传，请改用图片 URL 或 POST</span>';
+      if (exampleMetaEl) exampleMetaEl.innerHTML = metaHtml;
+    }
     function applyMsgType(type, scrollToForm) {
       msgType = type;
       typeList.querySelectorAll('.send-type-option').forEach(function (x) {
@@ -1882,6 +2044,7 @@
       if (typeHintEl && sendTypeMeta[type]) typeHintEl.textContent = sendTypeMeta[type].hint;
       updatePanels();
       updateLen();
+      updateExample();
       if (scrollToForm && window.matchMedia('(max-width: 1100px)').matches) {
         var card = view.querySelector('.send-card');
         if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1892,29 +2055,62 @@
         applyMsgType(b.getAttribute('data-type'), true);
       });
     });
+    document.querySelectorAll('#send-method-seg button').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        sendMethod = btn.getAttribute('data-send-method') === 'GET' ? 'GET' : 'POST';
+        updateMethodUi();
+        updateExample();
+      });
+    });
     var imageFileEl = document.getElementById('send-image-file');
     var imagePreviewEl = document.getElementById('send-image-preview');
     imageFileEl.addEventListener('change', function () {
       selectedImageData = '';
       imagePreviewEl.innerHTML = '';
       var file = imageFileEl.files && imageFileEl.files[0];
-      if (!file) return;
+      if (!file) { updateExample(); return; }
       if (file.size > 2 * 1024 * 1024) {
         toast('图片超过 2MB，请压缩后再上传', 'warn');
         imageFileEl.value = '';
+        updateExample();
         return;
       }
       var reader = new FileReader();
       reader.onload = function () {
         selectedImageData = String(reader.result || '');
         imagePreviewEl.innerHTML = '<img src="' + esc(selectedImageData) + '" alt="图片预览">';
+        updateExample();
       };
-      reader.onerror = function () { toast('读取图片文件失败', 'err'); };
+      reader.onerror = function () { toast('读取图片文件失败', 'err'); updateExample(); };
       reader.readAsDataURL(file);
     });
-    msgEl.addEventListener('input', updateLen);
+    msgEl.addEventListener('input', function () { updateLen(); updateExample(); });
+    ['send-image-url', 'send-card-title', 'send-card-desc', 'send-card-url', 'send-card-btn', 'send-touser', 'send-toparty', 'send-totag'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('input', updateExample);
+    });
+    var exampleCopyBtn = document.getElementById('send-example-copy');
+    if (exampleCopyBtn) exampleCopyBtn.addEventListener('click', function () { copyText(currentExampleText || ''); });
+    updateMethodUi();
     updatePanels();
     updateLen();
+    updateExample();
+
+    // 记录并展示最近一次发送的结果与返回 JSON，用于调试和学习。
+    function showLastResult(ok, payload, elapsed, httpStatus, usedMethod, usedTypeTitle) {
+      if (!lastResultEl) return;
+      lastResultEl.hidden = false;
+      var pills = '<span class="send-example-pill is-method">' + esc(usedMethod) + '</span>' +
+        '<span class="send-example-pill">' + esc(usedTypeTitle) + '</span>';
+      if (httpStatus) pills += '<span class="send-example-pill">HTTP ' + esc(httpStatus) + '</span>';
+      pills += '<span class="send-example-pill">耗时 ' + esc(elapsed) + ' ms</span>';
+      if (ok && payload && payload.message_id !== undefined && payload.message_id !== null) pills += '<span class="send-example-pill">消息编号 #' + esc(payload.message_id) + '</span>';
+      var pretty = '';
+      try { pretty = JSON.stringify(payload, null, 2); } catch (e) { pretty = String(payload); }
+      lastResultEl.innerHTML = '<div class="send-example-result-head"><strong>最近一次发送</strong><span class="badge ' + (ok ? 'ok' : 'err') + '">' + (ok ? '成功' : '失败') + '</span></div>' +
+        '<div class="send-example-meta">' + pills + '</div>' +
+        '<pre class="send-example-code send-example-response" tabindex="0" aria-label="最近一次发送返回数据">' + esc(pretty) + '</pre>';
+    }
 
     var sendBtn = document.getElementById('send-btn');
     sendBtn.addEventListener('click', async function () {
@@ -1923,54 +2119,55 @@
       var resultBox = document.getElementById('send-result');
       errBox.classList.remove('show');
       resultBox.innerHTML = '';
-      var msg = msgEl.value;
-      var body = { msg_type: msgType };
+      var body = collectFormFields();
       if (msgType === 'text' || msgType === 'markdown') {
-        if (!msg.trim()) {
+        if (!body.msg || !body.msg.trim()) {
           errText.textContent = '请先输入消息内容';
           errBox.classList.add('show');
           return;
         }
-        body.msg = msg;
       } else if (msgType === 'image') {
-        var imageUrl = document.getElementById('send-image-url').value.trim();
-        if (selectedImageData) body.image_base64 = selectedImageData;
-        else if (imageUrl) body.image_url = imageUrl;
-        else {
+        if (sendMethod === 'GET' && body.image_base64) {
+          errText.textContent = 'GET 方式不支持上传本地图片（Base64），请填写图片 URL 或切换为 POST';
+          errBox.classList.add('show');
+          return;
+        }
+        if (!body.image_base64 && !body.image_url) {
           errText.textContent = '请选择一张图片文件，或填写图片 URL';
           errBox.classList.add('show');
           return;
         }
       } else if (msgType === 'textcard') {
-        var cardTitle = document.getElementById('send-card-title').value.trim();
-        var cardUrl = document.getElementById('send-card-url').value.trim();
-        if (!cardTitle || !cardUrl) {
+        if (!body.title || !body.url) {
           errText.textContent = '请填写卡片标题和跳转链接';
           errBox.classList.add('show');
           return;
         }
-        body.title = cardTitle;
-        body.description = document.getElementById('send-card-desc').value.trim();
-        body.url = cardUrl;
-        body.btntxt = document.getElementById('send-card-btn').value.trim();
       }
+      var usedMethod = sendMethod;
+      var usedTypeTitle = sendTypeMeta[msgType] ? sendTypeMeta[msgType].title : msgType;
+      var startedAt = (window.performance && window.performance.now) ? window.performance.now() : Date.now();
       sendBtn.disabled = true;
       sendBtn.textContent = '正在发送…';
       try {
-        var to = document.getElementById('send-touser').value.trim();
-        if (to) body.touser = to;
-        var topartyEl = document.getElementById('send-toparty');
-        var totagEl = document.getElementById('send-totag');
-        var toparty = topartyEl ? topartyEl.value.trim() : '';
-        var totag = totagEl ? totagEl.value.trim() : '';
-        if (toparty) body.toparty = toparty;
-        if (totag) body.totag = totag;
-        var res = await api(botPath(botId, '/test-send'), { method: 'POST', body: body });
-        resultBox.innerHTML = '<div class="callout ok">' + icon('check', 17) + '<div><strong>' + esc(res.message || '发送成功') + '</strong><div class="small muted">消息编号 #' + esc(res.message_id) + ' · ' + esc(fmtTime(new Date().toISOString())) + '</div></div></div>';
+        if (!C || typeof C.appendPushQuery !== 'function') throw new Error('页面脚本未加载完整，请强制刷新后重试');
+        var res;
+        if (usedMethod === 'GET') {
+          var query = C.appendPushQuery('/?', body).slice(2);
+          res = await api(botPath(botId, '/test-send') + '?' + query, { method: 'GET' });
+        } else {
+          res = await api(botPath(botId, '/test-send'), { method: 'POST', body: body });
+        }
+        var elapsed = Math.max(0, Math.round(((window.performance && window.performance.now) ? window.performance.now() : Date.now()) - startedAt));
+        resultBox.innerHTML = '<div class="callout ok">' + icon('check', 17) + '<div><strong>' + esc(res.message || '发送成功') + '</strong><div class="small muted">消息编号 #' + esc(res.message_id) + ' · ' + esc(fmtTime(new Date().toISOString())) + ' · ' + esc(usedMethod) + '</div></div></div>';
+        showLastResult(true, res, elapsed, 200, usedMethod, usedTypeTitle);
         toast('消息已发送', 'ok');
       } catch (e) {
+        var elapsedErr = Math.max(0, Math.round(((window.performance && window.performance.now) ? window.performance.now() : Date.now()) - startedAt));
+        var errPayload = (e && e.data) ? e.data : { error: (e && e.message) || '发送失败' };
         errText.textContent = e.message;
         errBox.classList.add('show');
+        showLastResult(false, errPayload, elapsedErr, (e && e.status) || 0, usedMethod, usedTypeTitle);
       } finally {
         sendBtn.disabled = false;
         sendBtn.innerHTML = icon('send', 16) + '发送到微信';

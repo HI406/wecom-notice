@@ -7,10 +7,19 @@
   var DEFAULT_MESSAGE = '这是一条来自消息中转站的测试通知';
   var PUSH_LABELS = ['选应用', '创建通知密钥', '填写内容', '复制配置', '平台自测', '测试你的程序'];
   var RECV_LABELS = ['填接收地址', '保存密钥', '启动并验证服务', '微信真实测试'];
+  var PUSH_TYPE_LABELS = { text: '文字', markdown: 'Markdown', image: '图片', textcard: '链接卡片' };
+  var PUSH_TYPE_DEFS = [
+    { type: 'text', icon: 'text', title: '文字 TXT', desc: '纯文本 msg，最多 2048 字节' },
+    { type: 'markdown', icon: 'markdown', title: 'Markdown', desc: '企业微信 Markdown，最多 4096 字节' },
+    { type: 'image', icon: 'image', title: '图片', desc: '通过 image_url 发送 JPEG / PNG' },
+    { type: 'textcard', icon: 'link', title: '链接卡片', desc: '标题、摘要、跳转链接与按钮' }
+  ];
 
   function newPush() {
     return { step: 1, name: '', nameTouched: false, secret: null, keyId: null, keySaved: false,
-      message: DEFAULT_MESSAGE, selfResult: null, selfNotReceived: false, sending: false,
+      method: 'POST', msgType: 'text', message: DEFAULT_MESSAGE,
+      imageUrl: '', cardTitle: '', cardDesc: '', cardUrl: '', cardBtn: '',
+      selfResult: null, selfNotReceived: false, sending: false,
       sourceLoading: false, sourceChecking: false, sourceBaseline: null, sourceError: '',
       sourceChecked: false, sourceEvidence: null, sourceNotReceived: false, done: false };
   }
@@ -48,6 +57,16 @@
       var list = activeBots(); return list.length === 1 ? list[0].id : null;
     }
     function currentPushBot() { return botById(s.botId); }
+    function pushOptions(p) {
+      p = p || s.push;
+      return { method: C.normalizePushMethod(p.method), msgType: C.normalizePushMsgType(p.msgType), message: p.message,
+        imageUrl: p.imageUrl, cardTitle: p.cardTitle, cardDesc: p.cardDesc, cardUrl: p.cardUrl, cardBtn: p.cardBtn };
+    }
+    function pushTypeLabel(type) { return PUSH_TYPE_LABELS[C.normalizePushMsgType(type)] || '文字'; }
+    function currentPushConfig() {
+      var b = currentPushBot();
+      return C.buildPushConfig(b ? b.send_url : '', s.push.secret || '', pushOptions(s.push));
+    }
     function currentRecvBot() { return botById(s.recv.botId); }
     function newline() { return String.fromCharCode(10); }
     function setBusy(btn, label) {
@@ -188,21 +207,47 @@
         return h;
       }
       if (p.step === 3) {
+        var msgType = C.normalizePushMsgType(p.msgType);
+        var method = C.normalizePushMethod(p.method);
+        var isMarkdown = msgType === 'markdown';
         var len = C.utf8Length(p.message || '');
-        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 3 步，共 6 步</div><h2 id="int-step-title" tabindex="-1">填写要通知的内容</h2><p class="int-desc">先用一段固定文字测试。消息中转站会原样发送，不会替换 {{变量}}；动态内容等你配通后再接入。</p>';
-        h += '<label class="field int-field" for="int-message"><span>通知文字</span><textarea class="input int-textarea" id="int-message" rows="4" spellcheck="false" aria-describedby="int-byte-count">' + esc(p.message) + '</textarea><small class="hint int-byte-count" id="int-byte-count">' + len + ' / ' + C.MAX_TEXT_BYTES + ' 字节</small></label><div id="int-message-status" role="status" aria-live="polite"></div>';
+        var maxBytes = isMarkdown ? C.MAX_MARKDOWN_BYTES : C.MAX_TEXT_BYTES;
+        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 3 步，共 6 步</div><h2 id="int-step-title" tabindex="-1">选择调用方式和消息类型</h2><p class="int-desc">先确定你的程序要用 POST 还是 GET，以及要发送哪种消息；下面的示例和后面的平台自测都会按这里的选择生成。含 {{变量}} 的内容会原样发送，不会替换。</p>';
+        h += '<div class="int-option-block"><div class="int-option-label">请求方式</div><div class="segmented int-http-seg" id="int-http-method-seg" role="group" aria-label="请求方式">' +
+          '<button type="button" data-int-http-method="POST" class="' + (method === 'POST' ? 'active' : '') + '" aria-pressed="' + (method === 'POST' ? 'true' : 'false') + '">POST</button>' +
+          '<button type="button" data-int-http-method="GET" class="' + (method === 'GET' ? 'active' : '') + '" aria-pressed="' + (method === 'GET' ? 'true' : 'false') + '">GET</button></div>' +
+          '<p class="hint" id="int-http-method-hint">' + (method === 'GET' ? 'GET：参数拼在 URL 查询字符串中，不需要请求体，适合简单脚本或旧平台。' : 'POST：参数放在 JSON 请求体中，字段清晰，适合大多数程序和容器。') + '</p></div>';
+        h += '<div class="int-option-block"><div class="int-option-label">消息类型</div><div class="int-type-grid" id="int-msg-type-grid" role="group" aria-label="消息类型">' +
+          PUSH_TYPE_DEFS.map(function (t) {
+            var active = msgType === t.type;
+            return '<button type="button" class="int-type-option' + (active ? ' active' : '') + '" data-int-msg-type="' + t.type + '" aria-pressed="' + (active ? 'true' : 'false') + '"><span class="int-type-icon">' + ctx.icon(t.icon, 16) + '</span><span class="int-type-copy"><strong>' + esc(t.title) + '</strong><small>' + esc(t.desc) + '</small></span><span class="int-type-check">' + ctx.icon('check', 12) + '</span></button>';
+          }).join('') + '</div></div>';
+        if (msgType === 'text' || msgType === 'markdown') {
+          h += '<label class="field int-field" for="int-message"><span>' + (isMarkdown ? 'Markdown 内容（msg_type=markdown）' : '通知文字（msg_type=text）') + '</span><textarea class="input int-textarea" id="int-message" rows="4" spellcheck="false" aria-describedby="int-byte-count">' + esc(p.message) + '</textarea><small class="hint int-byte-count" id="int-byte-count">' + len + ' / ' + maxBytes + ' 字节</small></label>' +
+            (isMarkdown ? '<p class="hint">提示：企业微信客户端支持 Markdown，但个人微信端不渲染 Markdown；含验证码时平台会自动转成纯文本重排。</p>' : '');
+        } else if (msgType === 'image') {
+          h += '<label class="field int-field" for="int-image-url"><span>图片 URL（image_url）</span><input class="input mono" id="int-image-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/pic.png" value="' + esc(p.imageUrl) + '" aria-describedby="int-image-hint"><small class="hint" id="int-image-hint">填写可公网访问的 JPEG / PNG 图片地址。GET 会把 image_url 放在 URL 参数中，POST 放在 JSON 请求体中；远程地址会做内网拦截。</small></label>';
+        } else {
+          h += '<div class="form-grid"><label class="field int-field" for="int-card-title"><span>卡片标题（title）</span><input class="input" id="int-card-title" maxlength="128" autocomplete="off" placeholder="例如：服务器告警通知" value="' + esc(p.cardTitle) + '"></label>' +
+            '<label class="field int-field" for="int-card-btn"><span>按钮文字（btntxt，可选）</span><input class="input" id="int-card-btn" maxlength="4" autocomplete="off" placeholder="详情" value="' + esc(p.cardBtn) + '"></label></div>' +
+            '<label class="field int-field" for="int-card-desc"><span>卡片描述（description）</span><textarea class="input int-textarea" id="int-card-desc" rows="3" maxlength="512" spellcheck="false" placeholder="展示在标题下方的摘要说明">' + esc(p.cardDesc) + '</textarea></label>' +
+            '<label class="field int-field" for="int-card-url"><span>跳转链接（url）</span><input class="input mono" id="int-card-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/detail" value="' + esc(p.cardUrl) + '"></label>';
+        }
+        h += '<div id="int-message-status" role="status" aria-live="polite"></div>';
         h += '<div class="int-actions"><button type="button" class="btn btn-quiet" id="int-back-2">返回上一步</button><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-next-3">下一步：生成推送配置</button></div></section>';
         return h;
       }
-      var cfg = C.buildPushConfig(bot.send_url, p.secret || '', p.message);
+      var cfg = currentPushConfig();
       if (p.step === 4) {
-        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 4 步，共 6 步</div><h2 id="int-step-title" tabindex="-1">复制配置，填到你的程序或旧平台</h2><p class="int-desc">使用第 1 步选中的配置' + esc(botConfigLabel(bot)) + '。下面的地址、请求头和请求体已经填好这次的通知密钥，可以直接粘贴使用。</p>';
+        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 4 步，共 6 步</div><h2 id="int-step-title" tabindex="-1">复制配置，填到你的程序或旧平台</h2><p class="int-desc">使用第 1 步选中的配置' + esc(botConfigLabel(bot)) + '。下面的示例已按你选择的「' + esc(cfg.method) + ' + ' + esc(pushTypeLabel(p.msgType)) + '（msg_type=' + esc(C.normalizePushMsgType(p.msgType)) + '）」生成，并填好了这次的通知密钥，可以直接粘贴使用。</p>';
+        h += '<div class="int-config-meta"><span class="int-meta-pill"><strong>请求方式</strong>' + esc(cfg.method) + '</span><span class="int-meta-pill"><strong>消息类型</strong>' + esc(pushTypeLabel(p.msgType)) + '（' + esc(C.normalizePushMsgType(p.msgType)) + '）</span><button type="button" class="int-linkbtn int-config-edit" id="int-edit-options">修改请求方式或类型</button></div>';
         h += '<pre class="int-config-code" id="int-config-code" tabindex="0" aria-label="完整推送配置">' + esc(cfg.text) + '</pre>';
+        if (cfg.method === 'GET') h += '<p class="int-muted int-small">GET 示例不需要请求头与请求体，所有参数都在 URL 查询字符串中；参数中的密钥、换行和中文都已按 URL 规则编码。</p>';
         h += '<div class="int-actions int-actions-wrap"><button type="button" class="btn btn-quiet" id="int-back-3">返回上一步</button><span class="int-spacer"></span><button type="button" class="btn btn-soft" data-int-copy="' + esc(cfg.text) + '" data-idle-label="复制完整配置" id="int-copy-config">复制完整配置</button><button type="button" class="btn btn-primary btn-lg" id="int-next-4">下一步：平台先发一条测试</button></div></section>';
         return h;
       }
       if (p.step === 5) {
-        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 5 步，共 6 步</div><h2 id="int-step-title" tabindex="-1">先测试平台能否发到你的微信</h2><p class="int-desc">消息中转站会通过第 1 步选中的配置' + esc(botConfigLabel(bot)) + '，向微信真实发送一条测试通知。手机上显示的应用名可能和这里的配置名不同。</p>';
+        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 5 步，共 6 步</div><h2 id="int-step-title" tabindex="-1">先测试平台能否发到你的微信</h2><p class="int-desc">消息中转站会按你选择的「' + esc(cfg.method) + ' + ' + esc(pushTypeLabel(p.msgType)) + '（msg_type=' + esc(C.normalizePushMsgType(p.msgType)) + '）」请求方式，通过第 1 步选中的配置' + esc(botConfigLabel(bot)) + '，向微信真实发送一条测试通知。手机上显示的应用名可能和这里的配置名不同。</p>';
         var r = p.selfResult;
         if (!r) {
           h += '<div class="int-actions"><button type="button" class="btn btn-quiet" id="int-back-4">返回上一步</button><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-send-test"' + (p.sending ? ' disabled' : '') + '>' + (p.sending ? '正在发送，请稍候…' : '发送测试通知') + '</button></div>';
@@ -215,7 +260,7 @@
         } else {
           h += '<div class="int-result ' + (r.stage === 'invalid_content' || r.stage === 'invalid_key' ? 'is-danger' : 'is-warn') + '" role="alert"><strong>' + esc(r.title || '测试通知没有发出') + '</strong><p>' + esc(r.message || '请按提示处理后再试。') + '</p></div>' + rawDetails(r.raw);
           h += '<div class="int-actions int-actions-wrap"><button type="button" class="btn btn-quiet" id="int-back-4">返回检查配置</button><span class="int-spacer"></span>' + (r.stage === 'invalid_key' ? '<button type="button" class="btn btn-soft" id="int-replace-key">撤销并重新创建密钥</button>' : '') + (r.retryable ? '<button type="button" class="btn btn-primary btn-lg" id="int-send-test"' + (p.sending ? ' disabled' : '') + '>' + (p.sending ? '正在发送…' : '重试发送测试') + '</button>' : '') + '</div>';
-          if (r.stage === 'invalid_content') h += '<p class="int-muted int-small"><button type="button" class="int-linkbtn" id="int-edit-message">返回修改通知文字</button></p>';
+          if (r.stage === 'invalid_content') h += '<p class="int-muted int-small"><button type="button" class="int-linkbtn" id="int-edit-message">返回修改通知内容或类型</button></p>';
         }
         h += '</section>'; return h;
       }
@@ -240,7 +285,7 @@
             h += '<div class="int-actions"><button type="button" class="btn btn-ghost" id="int-open-manager">检查应用配置</button><span class="int-spacer"></span><button type="button" class="btn btn-primary" id="int-source-check">重新检查</button></div>';
           }
         } else if (!p.sourceLoading) {
-          if (p.sourceChecked && !p.sourceError) h += '<div class="int-result is-warn" role="status"><strong>还没有收到你程序的测试请求</strong><p>请确认程序已经实际发出，并检查下面几项，再回来检查。</p><ul class="int-checklist"><li>推送地址是第 1 步所选应用的地址，不是其它应用的。</li><li>请求头包含 Content-Type: application/json，请求体包含 sendkey、msg、msg_type。</li><li>通知密钥是这次创建的那一条，并且没有多余空格。</li><li>程序实际发出的文字应与你要测试的内容一致；可在「消息记录」查看是否新增了发出记录。</li></ul></div>';
+          if (p.sourceChecked && !p.sourceError) h += '<div class="int-result is-warn" role="status"><strong>还没有收到你程序的测试请求</strong><p>请确认程序已经实际发出，并检查下面几项，再回来检查。</p><ul class="int-checklist"><li>推送地址是第 1 步所选应用的地址，不是其它应用的。</li><li>' + (cfg.method === 'GET' ? '请求方法是 GET，sendkey、msg_type 等参数都在 URL 查询字符串中，不需要请求体。' : '请求方法是 POST，请求头包含 Content-Type: application/json，请求体包含 sendkey、msg_type 及对应消息字段。') + '</li><li>通知密钥是这次创建的那一条，并且没有多余空格。</li><li>程序实际发出的内容应与你要测试的「' + esc(pushTypeLabel(p.msgType)) + '（' + esc(C.normalizePushMsgType(p.msgType)) + '）」一致；可在「消息记录」查看是否新增了发出记录。</li></ul></div>';
           if (!p.sourceError) {
             btns = '<button type="button" class="btn btn-soft" data-int-copy="' + esc(cfg.text) + '" data-idle-label="再次复制完整配置">再次复制完整配置</button><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-source-check"' + (p.sourceBaseline == null || p.sourceChecking ? ' disabled' : '') + '>' + (p.sourceChecking ? '正在检查服务端…' : (p.sourceChecked ? '我已发送，再检查一次' : '检查服务端是否收到')) + '</button>';
           }
@@ -257,10 +302,12 @@
       var p = s.push, bot = currentPushBot();
       if (p.sending || !bot || !p.secret) return;
       p.sending = true; p.selfNotReceived = false; render(false);
-      var req = C.buildSendRequest(bot.send_url, p.secret, p.message), result;
+      var req = C.buildSendRequest(bot.send_url, p.secret, p.message, pushOptions(p)), result;
       var ctrl = new AbortController(); var timer = root.setTimeout(function () { ctrl.abort(); }, 32000);
       try {
-        var res = await fetch(req.path, { method: req.method, headers: req.headers, body: req.body, credentials: 'omit', cache: 'no-store', signal: ctrl.signal });
+        var fetchOpts = { method: req.method, headers: req.headers, credentials: 'omit', cache: 'no-store', signal: ctrl.signal };
+        if (req.method !== 'GET') fetchOpts.body = req.body;
+        var res = await fetch(req.path, fetchOpts);
         var text = await res.text(), data;
         try { data = JSON.parse(text); } catch (ignore) { data = { raw_text: text.slice(0, 500) }; }
         result = C.classifySendResult(res.status, data); result.httpStatus = res.status;
@@ -312,7 +359,7 @@
         '<div class="int-done-hero"><div class="int-done-mark" aria-hidden="true">✓</div><div><div class="int-done-eyebrow">配置完成</div><h2 id="int-done-title" tabindex="-1">发送通知已经配通</h2><p class="int-lead">发往第 1 步所选配置' + esc(botConfigLabel(bot)) + '的通知已通过两次真实验证。</p></div></div>' +
         '<div class="int-done-panel"><div class="int-done-panel-head"><span>平台自测</span><span class="badge ok">全部通过</span></div><ul class="int-done-list"><li><span>平台自测</span><strong>你已在微信确认收到</strong></li><li><span>你的程序测试</span><strong>服务端收到请求，微信确认收到</strong></li></ul></div>' +
         '<div class="int-done-foot">' +
-        (p.secret ? '<button type="button" class="btn btn-soft" data-int-copy="' + esc(C.buildPushConfig(bot.send_url, p.secret, p.message).text) + '" data-idle-label="复制已通过验证的配置">' + ctx.icon('copy', 15) + '<span>复制已通过验证的配置</span></button>' : '') +
+        (p.secret ? '<button type="button" class="btn btn-soft" data-int-copy="' + esc(C.buildPushConfig(bot.send_url, p.secret, p.message, pushOptions(p)).text) + '" data-idle-label="复制已通过验证的配置">' + ctx.icon('copy', 15) + '<span>复制已通过验证的配置</span></button>' : '') +
         '<p class="int-done-note">' + ctx.icon('shield', 15) + '<span>' + (s.intent === 'both' ? '通知发送链路已准备就绪，接下来配置微信回复的接收方式。' : '你只需要发送通知，配置到这里就完成了，不需要设置 Webhook 或读取凭证。') + '</span></p>' +
         '</div></section>';
       return h;
@@ -353,12 +400,52 @@
         var saved = q('#int-key-saved'); if (saved) saved.addEventListener('change', function () { p.keySaved = saved.checked; render(false); var nx2 = q('#int-next-2'); if (nx2) nx2.focus(); });
         var n2 = q('#int-next-2'); if (n2) n2.addEventListener('click', function () { if (!p.keySaved || !p.secret) return; p.step = 3; render(true); });
       } else if (p.step === 3) {
-        var ta = q('#int-message'); var count = q('#int-byte-count'); if (ta) ta.addEventListener('input', function () { p.message = ta.value; if (count) count.textContent = C.utf8Length(p.message) + ' / ' + C.MAX_TEXT_BYTES + ' 字节'; });
+        all('[data-int-http-method]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            p.method = C.normalizePushMethod(btn.getAttribute('data-int-http-method'));
+            all('[data-int-http-method]').forEach(function (x) {
+              var on = x.getAttribute('data-int-http-method') === p.method;
+              x.classList.toggle('active', on); x.setAttribute('aria-pressed', on ? 'true' : 'false');
+            });
+            var mh = q('#int-http-method-hint');
+            if (mh) mh.textContent = p.method === 'GET' ? 'GET：参数拼在 URL 查询字符串中，不需要请求体，适合简单脚本或旧平台。' : 'POST：参数放在 JSON 请求体中，字段清晰，适合大多数程序和容器。';
+          });
+        });
+        all('[data-int-msg-type]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            var next = C.normalizePushMsgType(btn.getAttribute('data-int-msg-type'));
+            if (next === p.msgType) return;
+            p.msgType = next; render(true);
+          });
+        });
+        var ta = q('#int-message'); var count = q('#int-byte-count');
+        if (ta) ta.addEventListener('input', function () { p.message = ta.value; if (count) count.textContent = C.utf8Length(p.message) + ' / ' + (p.msgType === 'markdown' ? C.MAX_MARKDOWN_BYTES : C.MAX_TEXT_BYTES) + ' 字节'; });
+        var imageInput = q('#int-image-url'); if (imageInput) imageInput.addEventListener('input', function () { p.imageUrl = imageInput.value; });
+        var cardTitleInput = q('#int-card-title'); if (cardTitleInput) cardTitleInput.addEventListener('input', function () { p.cardTitle = cardTitleInput.value; });
+        var cardDescInput = q('#int-card-desc'); if (cardDescInput) cardDescInput.addEventListener('input', function () { p.cardDesc = cardDescInput.value; });
+        var cardUrlInput = q('#int-card-url'); if (cardUrlInput) cardUrlInput.addEventListener('input', function () { p.cardUrl = cardUrlInput.value; });
+        var cardBtnInput = q('#int-card-btn'); if (cardBtnInput) cardBtnInput.addEventListener('input', function () { p.cardBtn = cardBtnInput.value; });
         var b2 = q('#int-back-2'); if (b2) b2.addEventListener('click', function () { p.step = 2; render(true); });
-        var n3 = q('#int-next-3'); if (n3) n3.addEventListener('click', function () { var v = C.validateMessage(p.message); if (!v.ok) { var st = q('#int-message-status'); if (st) st.innerHTML = '<div class="int-result is-danger" role="alert"><p>' + esc(v.message) + '</p></div>'; if (ta) ta.focus(); return; } p.message = v.value; p.step = 4; render(true); });
+        var n3 = q('#int-next-3'); if (n3) n3.addEventListener('click', function () {
+          var v = C.validatePushMessage(p.msgType, { message: p.message, imageUrl: p.imageUrl, cardTitle: p.cardTitle, cardDesc: p.cardDesc, cardUrl: p.cardUrl, cardBtn: p.cardBtn });
+          if (!v.ok) {
+            var st = q('#int-message-status'); if (st) st.innerHTML = '<div class="int-result is-danger" role="alert"><p>' + esc(v.message) + '</p></div>';
+            var first = null;
+            if (p.msgType === 'text' || p.msgType === 'markdown') first = q('#int-message');
+            else if (p.msgType === 'image') first = q('#int-image-url');
+            else first = q('#int-card-title') || q('#int-card-url');
+            if (first) first.focus();
+            return;
+          }
+          if (v.msgType === 'text' || v.msgType === 'markdown') p.message = v.value.message;
+          else if (v.msgType === 'image') p.imageUrl = v.value.imageUrl;
+          else { p.cardTitle = v.value.cardTitle; p.cardDesc = v.value.cardDesc; p.cardUrl = v.value.cardUrl; p.cardBtn = v.value.cardBtn; }
+          p.step = 4; render(true);
+        });
         if (ta) root.setTimeout(function () { if (alive && q('#int-message') === ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } }, 0);
       } else if (p.step === 4) {
         var b3 = q('#int-back-3'); if (b3) b3.addEventListener('click', function () { p.step = 3; render(true); });
+        var eo = q('#int-edit-options'); if (eo) eo.addEventListener('click', function () { p.step = 3; render(true); });
         var n4 = q('#int-next-4'); if (n4) n4.addEventListener('click', function () { p.step = 5; p.selfResult = null; p.selfNotReceived = false; render(true); });
       } else if (p.step === 5) {
         var b4 = q('#int-back-4'); if (b4) b4.addEventListener('click', function () { p.step = 4; p.selfNotReceived = false; render(true); });

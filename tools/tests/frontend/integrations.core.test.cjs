@@ -30,6 +30,36 @@ test('同一请求构造器：预览为格式化 JSON，真实请求为紧凑 JS
   const req=C.buildSendRequest(cfg.url,key,msg); assert.equal(req.path, '/sms?x=1'); assert.equal(req.method,'POST'); assert.equal(req.headers['Content-Type'],'application/json'); assert.deepEqual(JSON.parse(req.body), JSON.parse(cfg.body)); assert.equal(req.body.includes('\n'),false);
 });
 test('同源路径保留查询但不会跟随跨域 URL 发测试请求', () => { assert.equal(C.sameOriginPath('https://evil.example/steal?x=1','https://wecom.example.com'), '/steal?x=1'); assert.throws(()=>C.sameOriginPath('javascript:alert(1)')); });
+test('POST/GET 与 text/markdown/image/textcard 示例及测试请求保持同一份参数', () => {
+  const key = 'sk_test_abc'; const msg = '第一行\n第二行 & 测试';
+  const getText = C.buildPushConfig('https://wecom.example.com/sms?x=1', key, msg, { method: 'GET' });
+  assert.equal(getText.method, 'GET'); assert.deepEqual(getText.headers, {}); assert.equal(getText.body, '');
+  assert.equal(getText.url, 'https://wecom.example.com/sms?x=1&sendkey=sk_test_abc&msg=' + encodeURIComponent(msg) + '&msg_type=text');
+  assert.equal(getText.text, 'GET ' + getText.url);
+  const getReq = C.buildSendRequest('https://wecom.example.com/sms?x=1', key, msg, { method: 'GET' });
+  assert.equal(getReq.method, 'GET'); assert.equal(getReq.body, undefined);
+  assert.equal(getReq.path, '/sms?x=1&sendkey=sk_test_abc&msg=' + encodeURIComponent(msg) + '&msg_type=text');
+  const md = C.buildPushConfig('https://wecom.example.com/sms', key, { msgType: 'markdown', message: '**粗体**', touser: '@all' }, { method: 'POST' });
+  assert.deepEqual(md.payload, { sendkey: key, msg: '**粗体**', msg_type: 'markdown', touser: '@all' });
+  const img = C.buildPushConfig('https://wecom.example.com/sms', key, { msgType: 'image', imageUrl: 'https://example.com/a.png', toparty: '2' }, { method: 'GET' });
+  assert.deepEqual(img.payload, { sendkey: key, msg_type: 'image', image_url: 'https://example.com/a.png', toparty: '2' });
+  assert.ok(img.url.includes('image_url=https%3A%2F%2Fexample.com%2Fa.png')); assert.ok(img.url.includes('toparty=2'));
+  const card = C.buildPushConfig('https://wecom.example.com/sms', key, { msgType: 'textcard', cardTitle: '告警', cardDesc: '磁盘 92%', cardUrl: 'https://example.com/detail', cardBtn: '查看', totag: '7' }, { method: 'POST' });
+  assert.deepEqual(card.payload, { sendkey: key, msg_type: 'textcard', title: '告警', description: '磁盘 92%', url: 'https://example.com/detail', btntxt: '查看', totag: '7' });
+  assert.deepEqual(JSON.parse(card.body), card.payload);
+  assert.equal(C.validatePushMessage('markdown', { message: 'a'.repeat(4096) }).ok, true);
+  assert.equal(C.validatePushMessage('markdown', { message: 'a'.repeat(4097) }).ok, false);
+  assert.equal(C.validatePushMessage('text', { message: 'a'.repeat(2048) }).ok, true);
+  assert.equal(C.validatePushMessage('text', { message: 'a'.repeat(2049) }).ok, false);
+  assert.equal(C.validatePushMessage('image', { imageUrl: '' }).ok, false);
+  assert.equal(C.validatePushMessage('image', { imageUrl: 'ftp://example.com/a.png' }).ok, false);
+  assert.equal(C.validatePushMessage('image', { imageUrl: 'https://example.com/a.png' }).value.image_url, 'https://example.com/a.png');
+  assert.equal(C.validatePushMessage('textcard', { title: '', url: 'https://example.com/a' }).ok, false);
+  assert.equal(C.validatePushMessage('textcard', { title: '告警', url: 'javascript:alert(1)' }).ok, false);
+  const cardOk = C.validatePushMessage('textcard', { title: '告警', description: '磁盘告急', url: 'https://example.com/a', btntxt: '' });
+  assert.equal(cardOk.ok, true); assert.equal(cardOk.value.cardBtn, '详情');
+  assert.equal(C.validatePushMessage('textcard', { title: '告警', url: 'https://example.com/a', btntxt: '查看详情吧' }).ok, false);
+});
 test('发送结果：只有 HTTP 2xx 且 errcode=0 才算企业微信已受理', () => {
   const ok=C.classifySendResult(200,{errcode:0,errmsg:'ok',message_id:42,bot:'sms'}); assert.equal(ok.stage,'accepted'); assert.equal(ok.ok,true); assert.equal(ok.messageId,42);
   assert.equal(C.classifySendResult(200,{errcode:0,message_id:0}).ok,true);
