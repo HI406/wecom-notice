@@ -31,6 +31,7 @@ type Event struct {
 	ReceivedAt string         `json:"received_at"`
 	AutoReply  *AutoReplyInfo `json:"auto_reply,omitempty"`
 	Media      *MediaInfo     `json:"media,omitempty"`
+	Extra      map[string]any `json:"extra,omitempty"`
 }
 
 // MediaInfo 是入站媒体消息（图片/语音/视频/文件）的可用性与短时签名下载地址。
@@ -98,6 +99,48 @@ func Sign(secret string, ts int64, body []byte) string {
 // 返回值：JSON 字节与序列化错误。
 func BuildEvent(ev Event) ([]byte, error) {
 	return json.Marshal(ev)
+}
+
+// ParseExtraFields 从消息存档的 extra JSON 中提取适合转发给后端的类型附加字段。
+// 仅保留语音/视频格式、文件信息、位置坐标、链接信息与事件名等公开字段，忽略内部元数据。
+//
+// 参数：raw 为 messages.extra 中保存的 JSON 字符串。
+// 返回值：过滤后的附加字段 map；无可用字段或解析失败时返回 nil。
+func ParseExtraFields(raw string) map[string]any {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var all map[string]any
+	if err := json.Unmarshal([]byte(raw), &all); err != nil {
+		return nil
+	}
+	allowed := []string{
+		"format", "file_name", "file_size",
+		"latitude", "longitude", "scale", "label",
+		"title", "description", "url",
+		"event", "event_key",
+	}
+	out := make(map[string]any)
+	for _, key := range allowed {
+		value, ok := all[key]
+		if !ok || value == nil {
+			continue
+		}
+		if text, isString := value.(string); isString {
+			text = strings.TrimSpace(text)
+			if text == "" {
+				continue
+			}
+			out[key] = text
+			continue
+		}
+		out[key] = value
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // SendOnce 向目标地址发送一次带签名的 POST 请求。

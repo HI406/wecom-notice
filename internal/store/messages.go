@@ -147,7 +147,8 @@ func (s *Store) ListMessagesSince(afterID int64, limit int, direction string, bo
 	rows, err := s.db.Query(`SELECT m.id, m.bot_id, m.direction, m.msg_type, m.sender, m.content, m.media_id,
 		m.source, m.source_label, m.source_ip, m.source_user_agent, m.status, m.error, m.reply_to, m.extra, m.created_at, m.media_expired,
 		COALESCE(b.route_suffix, ''), COALESCE(b.name, ''),
-		CASE WHEN mm.id IS NULL THEN 0 ELSE 1 END, COALESCE(mm.mime, ''), COALESCE(mm.size, 0)
+		CASE WHEN mm.id IS NULL THEN 0 ELSE 1 END, COALESCE(mm.mime, ''), COALESCE(mm.size, 0),
+		COALESCE(mm.original_name, ''), CASE WHEN COALESCE(mm.thumb_relative_path, '') <> '' THEN 1 ELSE 0 END
 		FROM messages m
 		LEFT JOIN bots b ON b.id = m.bot_id
 		LEFT JOIN message_media mm ON mm.message_id = m.id
@@ -159,14 +160,15 @@ func (s *Store) ListMessagesSince(afterID int64, limit int, direction string, bo
 	list := make([]Message, 0)
 	for rows.Next() {
 		var m Message
-		var hasMedia, mediaExpired int
+		var hasMedia, mediaExpired, hasThumb int
 		if err := rows.Scan(&m.ID, &m.BotID, &m.Direction, &m.MsgType, &m.Sender, &m.Content, &m.MediaID,
 			&m.Source, &m.SourceLabel, &m.SourceIP, &m.SourceUserAgent, &m.Status, &m.Error, &m.ReplyTo, &m.Extra, &m.CreatedAt, &mediaExpired,
-			&m.BotRoute, &m.BotName, &hasMedia, &m.MediaMime, &m.MediaSize); err != nil {
+			&m.BotRoute, &m.BotName, &hasMedia, &m.MediaMime, &m.MediaSize, &m.MediaOriginalName, &hasThumb); err != nil {
 			return nil, err
 		}
 		m.HasMedia = hasMedia != 0
 		m.MediaExpired = mediaExpired != 0
+		m.MediaHasThumb = hasThumb != 0
 		list = append(list, m)
 	}
 	return list, rows.Err()

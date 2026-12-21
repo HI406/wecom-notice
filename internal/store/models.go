@@ -112,15 +112,17 @@ type Message struct {
 	MediaExpired bool `json:"media_expired,omitempty"`
 
 	// 以下为联表查询出的附加字段，不落库。
-	BotRoute       string `json:"bot_route,omitempty"`
-	BotName        string `json:"bot_name,omitempty"`
-	HasMedia       bool   `json:"has_media,omitempty"`
-	MediaMime      string `json:"media_mime,omitempty"`
-	MediaSize      int64  `json:"media_size,omitempty"`
-	DeliveryStatus string `json:"delivery_status,omitempty"`
-	DeliveryError  string `json:"delivery_error,omitempty"`
-	DeliveryID     int64  `json:"delivery_id,omitempty"`
-	DeliveryTries  int    `json:"delivery_attempts,omitempty"`
+	BotRoute          string `json:"bot_route,omitempty"`
+	BotName           string `json:"bot_name,omitempty"`
+	HasMedia          bool   `json:"has_media,omitempty"`
+	MediaMime         string `json:"media_mime,omitempty"`
+	MediaSize         int64  `json:"media_size,omitempty"`
+	MediaOriginalName string `json:"media_original_name,omitempty"`
+	MediaHasThumb     bool   `json:"media_has_thumb,omitempty"`
+	DeliveryStatus    string `json:"delivery_status,omitempty"`
+	DeliveryError     string `json:"delivery_error,omitempty"`
+	DeliveryID        int64  `json:"delivery_id,omitempty"`
+	DeliveryTries     int    `json:"delivery_attempts,omitempty"`
 }
 
 // MessageMedia 表示一条消息关联的本地媒体文件（图片/语音/视频/文件等）。

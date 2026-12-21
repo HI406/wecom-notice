@@ -560,6 +560,7 @@ func (s *Server) handleDeliveryRetry(w http.ResponseWriter, r *http.Request) {
 	ev := webhook.Event{
 		Event: "message.received", MessageID: msg.ID, Bot: bot.RouteSuffix, From: msg.Sender,
 		Type: msg.MsgType, Content: msg.Content, MediaID: msg.MediaID, ReceivedAt: msg.CreatedAt,
+		Extra: webhook.ParseExtraFields(msg.Extra),
 	}
 	// 重试转发时一并带上原消息已触发的关键词自动回复摘要。
 	if reply, rerr := s.store.FindKeywordReplyByInbound(msg.ID); rerr == nil {

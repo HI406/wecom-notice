@@ -7075,3 +7075,315 @@ body {
         border-radius: 12px;
     }
 }
+
+/* ---------- 接收回复：不同消息类型示例 ---------- */
+.int-examples {
+    margin-top: 18px;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface-2);
+}
+
+.int-examples-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 12px;
+}
+
+.int-examples-head strong {
+    color: var(--ink);
+    font-size: 13.5px;
+    font-weight: 650;
+    line-height: 1.5;
+}
+
+.int-examples-head span {
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.int-example-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 11px 0 10px;
+}
+
+.int-example-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 32px;
+    padding: 5px 11px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 550;
+    line-height: 1.4;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.int-example-tab:hover {
+    border-color: var(--line-strong);
+    color: var(--ink);
+}
+
+.int-example-tab:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.int-example-tab.is-active {
+    border-color: var(--accent);
+    background: var(--accent-softer);
+    color: var(--accent-strong);
+    font-weight: 650;
+}
+
+.int-examples-note {
+    margin: 0 0 9px;
+    color: var(--ink-2);
+    font-size: 12.5px;
+    line-height: 1.72;
+}
+
+.int-example-code {
+    margin: 0;
+    padding: 14px 16px;
+    max-height: 320px;
+    overflow: auto;
+    border-radius: 12px;
+    background: #17231f;
+    color: #e7f2ed;
+    font: 12px/1.72 var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    tab-size: 2;
+}
+
+.int-example-code:focus-visible {
+    outline: 3px solid rgba(31, 111, 92, 0.48);
+    outline-offset: 2px;
+}
+
+.int-examples-foot {
+    margin: 9px 0 0;
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.7;
+}
+
+@media (max-width: 640px) {
+    .int-examples {
+        padding: 13px;
+        border-radius: 14px;
+    }
+
+    .int-example-code {
+        padding: 12px;
+        font-size: 11.5px;
+        max-height: 260px;
+    }
+}
+
+/* 第 7 步 / 弹窗：左类型列表 + 右详情示例浏览 */
+.int-examples-modal .int-examples {
+    margin-top: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.int-examples-source {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 12px;
+}
+
+.int-example-browser {
+    display: grid;
+    grid-template-columns: 196px minmax(0, 1fr);
+    gap: 14px;
+    margin-top: 12px;
+    align-items: start;
+}
+
+.int-example-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.int-example-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    min-height: 42px;
+    padding: 8px 10px 8px 12px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 550;
+    line-height: 1.45;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.int-example-item:hover {
+    background: var(--surface);
+    color: var(--ink);
+}
+
+.int-example-item:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.int-example-item code {
+    flex: 0 0 auto;
+    color: var(--muted);
+    font: 11px/1.4 var(--mono);
+}
+
+.int-example-item.is-active {
+    border-color: var(--accent);
+    background: var(--accent-softer);
+    color: var(--accent-strong);
+    font-weight: 650;
+}
+
+.int-example-item.is-active code {
+    color: var(--accent-strong);
+}
+
+.int-example-detail {
+    min-width: 0;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+}
+
+.int-example-detail-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.int-example-detail-head > div {
+    min-width: 0;
+}
+
+.int-example-type-pill {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--accent-softer);
+    color: var(--accent-strong);
+    font: 11.5px/1.4 var(--mono);
+    font-weight: 600;
+}
+
+.int-example-detail-head h3 {
+    margin: 6px 0 0;
+    color: var(--ink);
+    font-size: 15px;
+    font-weight: 650;
+    line-height: 1.45;
+}
+
+.int-example-detail-head .btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+.int-example-download {
+    margin-top: 12px;
+}
+
+.int-example-download-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 10px;
+    margin-bottom: 6px;
+}
+
+.int-example-download-head strong {
+    color: var(--ink);
+    font-size: 12.5px;
+    font-weight: 650;
+}
+
+.int-example-download-head span {
+    color: var(--muted);
+    font-size: 11.5px;
+}
+
+.int-example-curl {
+    background: #12201b;
+    max-height: 160px;
+}
+
+@media (max-width: 860px) {
+    .int-example-browser {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
+    }
+
+    .int-example-list {
+        flex-direction: row;
+        overflow-x: auto;
+        padding-bottom: 3px;
+        scrollbar-width: thin;
+    }
+
+    .int-example-item {
+        flex: 0 0 auto;
+        width: auto;
+        min-height: 36px;
+        padding: 6px 11px;
+        border-color: var(--line);
+        background: var(--surface);
+    }
+
+    .int-example-item code {
+        display: none;
+    }
+
+    .int-example-detail {
+        padding: 12px;
+    }
+}
+
+@media (max-width: 640px) {
+    .int-example-detail-head {
+        flex-wrap: wrap;
+    }
+
+    .int-example-detail-head .btn {
+        min-height: 34px;
+    }
+}

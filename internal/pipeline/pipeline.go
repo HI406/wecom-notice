@@ -478,9 +478,7 @@ func (p *Pipeline) process(job IncomingJob) {
 	if job.MsgType != "event" && strings.TrimSpace(job.From) != "" {
 		autoReply, suppressWebhook = p.handleAutoReply(job, msgID)
 	}
-	if job.MsgType == "event" {
-		return
-	}
+	// 事件消息不参与自动回复，但仍按 type=event 转发给后端；通过 extra.event/event_key 区分具体事件。
 	if suppressWebhook {
 		slog.Info("命中规则设置为不转发 webhook，已跳过投递", "message_id", msgID, "bot_id", job.BotID)
 		return
@@ -518,6 +516,7 @@ func (p *Pipeline) process(job IncomingJob) {
 		ReceivedAt: createdAt,
 		AutoReply:  autoReply,
 		Media:      eventMedia,
+		Extra:      webhook.ParseExtraFields(job.Extra),
 	})
 	if err != nil {
 		slog.Error("序列化转发事件失败", "error", err)

@@ -311,9 +311,9 @@
   var doc = root.document;
   var DEFAULT_MESSAGE = '这是一条来自消息中转站的测试通知';
   var PUSH_LABELS = ['选应用', '创建通知密钥', '填写内容', '复制配置', '平台自测', '测试你的程序'];
-  var RECV_HUB_LABELS = ['选应用', '选方式', '配置接收', '保存凭证', '准备验证', '微信真实测试'];
-  var RECV_WEBHOOK_LABELS = ['选应用', '选方式', '填接收地址', '保存密钥', '启动并验证', '微信真实测试'];
-  var RECV_PULL_LABELS = ['选应用', '选方式', '创建读取凭证', '保存读取凭证', '准备微信测试', '微信真实测试'];
+  var RECV_HUB_LABELS = ['选应用', '选方式', '配置接收', '保存凭证', '准备验证', '微信真实测试', '消息示例'];
+  var RECV_WEBHOOK_LABELS = ['选应用', '选方式', '填接收地址', '保存密钥', '启动并验证', '微信真实测试', '消息示例'];
+  var RECV_PULL_LABELS = ['选应用', '选方式', '创建读取凭证', '保存读取凭证', '准备微信测试', '微信真实测试', '消息示例'];
   var PUSH_TYPE_LABELS = { text: '文字', markdown: 'Markdown', image: '图片', textcard: '链接卡片' };
   var PUSH_TYPE_DEFS = [
     { type: 'text', icon: 'text', title: '文字 TXT', desc: '纯文本 msg，最多 2048 字节' },
@@ -337,8 +337,8 @@
       webhook: { step: 1, loading: true, loadError: '', existing: null, replace: false, url: '', error: '', busy: false,
         secret: null, saved: false, testing: false, testResult: null, enabled: false,
         baselineLoading: false, baselineError: '', baseline: null, checking: false, checked: false,
-        evidence: null, delivery: null, checkError: '', notReceived: false, pullResult: null },
-      pull: { name: '', days: 90, secret: null, tokenId: null, saved: false, busy: false, error: '', result: null } };
+        evidence: null, delivery: null, checkError: '', notReceived: false, pullResult: null, example: 'text' },
+      pull: { name: '', days: 90, secret: null, tokenId: null, saved: false, busy: false, error: '', result: null, example: 'text', showExamples: false } };
   }
 
   function mount(view, ctx) {
@@ -808,14 +808,14 @@
       var h = pageHead('接收回复', s.intent === 'both' ? '发送已配通。现在单独配置回复怎样交给你；只查看回复不需要配置。' : '把微信里的回复交给你的服务器或程序；只查看回复不需要配置。');
       h += progress(RECV_HUB_LABELS, step);
       if (step === 1) {
-        h += '<section class="card int-focus int-recv-hub" aria-labelledby="int-recv-title"><div class="int-eyebrow">第 1 步，共 6 步</div><h2 id="int-recv-title" tabindex="-1">选择要接收回复的应用</h2><p class="int-desc">先选择应用配置。这里列的是配置名称，不一定等于手机微信显示的应用名；请选择你平时能收到通知的那个应用。</p>';
+        h += '<section class="card int-focus int-recv-hub" aria-labelledby="int-recv-title"><div class="int-eyebrow">第 1 步，共 7 步</div><h2 id="int-recv-title" tabindex="-1">选择要接收回复的应用</h2><p class="int-desc">先选择应用配置。这里列的是配置名称，不一定等于手机微信显示的应用名；请选择你平时能收到通知的那个应用。</p>';
         h += '<label class="field int-field" for="int-recv-bot"><span>接收回复的应用配置</span><select class="input" id="int-recv-bot" autocomplete="off"><option value="">请选择一个应用配置</option>' + activeBots().map(function (x) { return '<option value="' + esc(x.id) + '"' + (Number(x.id) === Number(got) ? ' selected' : '') + '>配置：' + esc(botName(x)) + ' · /' + esc(botRoute(x)) + '</option>'; }).join('') + '</select></label>';
         if (!activeBots().length) h += '<div class="int-result is-warn"><p>还没有可用的企业微信应用，请先让管理员在「机器人」里完成配置。</p></div>';
         else if (b) h += '<p class="int-muted int-small">已选配置：' + esc(botConfigLabel(b)) + '</p>';
         h += '<div class="int-actions"><button type="button" class="btn btn-quiet" id="int-recv-home-back">' + (s.intent === 'both' ? '返回发送完成页' : '返回选择目标') + '</button><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-recv-next-1"' + (b ? '' : ' disabled') + '>下一步：选择接收方式</button></div></section>';
         return h;
       }
-      h += '<section class="card int-focus int-recv-hub" aria-labelledby="int-recv-title"><div class="int-eyebrow">第 2 步，共 6 步</div><h2 id="int-recv-title" tabindex="-1">选择回复怎么交给你</h2><p class="int-desc">已选应用' + esc(botConfigLabel(b)) + '。按你的条件选一种方式，接下来会继续一步一步带你配置并验证。</p>';
+      h += '<section class="card int-focus int-recv-hub" aria-labelledby="int-recv-title"><div class="int-eyebrow">第 2 步，共 7 步</div><h2 id="int-recv-title" tabindex="-1">选择回复怎么交给你</h2><p class="int-desc">已选应用' + esc(botConfigLabel(b)) + '。按你的条件选一种方式，接下来会继续一步一步带你配置并验证。</p>';
       h += '<div class="int-choice-grid int-recv-choice-grid" role="group" aria-label="接收方式">';
       h += '<button type="button" class="int-choice" id="int-recv-webhook"><span class="int-choice-num">有公网 HTTPS 服务器</span><strong>推送到我的服务</strong><span>每次收到回复，平台带签名推送到你的地址。适合有后端程序的你。</span><em>配置 Webhook →</em></button>';
       h += '<button type="button" class="int-choice" id="int-recv-pull"><span class="int-choice-num">没有公网地址</span><strong>让我的程序来拉取</strong><span>消息保存在这里，你的程序凭一条只读凭证按游标分页读取。</span><em>创建读取凭证 →</em></button>';
@@ -871,11 +871,131 @@
         '    if (!ok) { res.writeHead(401); return res.end("bad signature"); }',
         '    res.writeHead(200, { "Content-Type": "text/plain" });',
         '    res.end("ok");',
-        '    console.log(new Date().toISOString(), "verified", req.headers["x-wecom-notice-event"]);',
+        '    let event = null;',
+        '    try { event = JSON.parse(raw); } catch (e) {}',
+        '    console.log(new Date().toISOString(), "verified", event && event.type, event && event.content, event);',
         '  });',
         '}).listen(3000, "127.0.0.1", () => console.log("ready"));'
       ];
       return lines.join(newline());
+    }
+    var recvExampleTabs = [
+      { key: 'text', label: '文本 / Markdown' },
+      { key: 'image', label: '图片' },
+      { key: 'voice', label: '语音' },
+      { key: 'video', label: '视频' },
+      { key: 'file', label: '文件' },
+      { key: 'location', label: '位置' },
+      { key: 'link', label: '链接' },
+      { key: 'event', label: '事件' }
+    ];
+    // 构造接收回复各消息类型的示例载荷，示例字段与后端实际转发结构保持一致。
+    // 参数：kind 为 webhook 或 pull；typeKey 为消息类型标签 key。
+    // 返回值：包含说明文本与格式化 JSON 字符串的对象。
+    function buildRecvExample(kind, typeKey) {
+      var bot = currentRecvBot();
+      var route = bot ? botRoute(bot) : 'notify';
+      var displayName = bot ? botName(bot) : '默认应用';
+      var botId = bot ? Number(bot.id) : 1;
+      var base = (root.location && root.location.origin) || 'https://你的域名';
+      var stamp = '2026-12-21T03:00:00Z';
+      var id = 1201;
+      var msgType = 'text';
+      var content = '## hello **world**\n微信发来的原始文本';
+      var mediaId = '';
+      var mediaHook = null, mediaPull = null, extra = null;
+      var note = '';
+      if (typeKey === 'image') {
+        id = 1202; msgType = 'image'; content = '[图片]'; mediaId = 'MEDIA_ID_IMAGE';
+        mediaHook = { available: true, kind: 'image', mime: 'image/jpeg', size: 84213, media_id: mediaId, download_url: base + '/api/v1/media/1202?exp=到期时间戳&sig=签名' };
+        mediaPull = { available: true, kind: 'image', mime: 'image/jpeg', size: 84213, media_id: mediaId, download_url: base + '/api/v1/messages/1202/media' };
+        note = 'content 只是占位 [图片]；原图请用 media.download_url 获取。Webhook 给的是带时效的签名链接，拉取接口需要携带 Authorization: Bearer <只读凭证>。';
+      } else if (typeKey === 'voice') {
+        id = 1203; msgType = 'voice'; content = '[语音]'; mediaId = 'MEDIA_ID_VOICE';
+        mediaHook = { available: true, kind: 'voice', mime: 'audio/amr', size: 18432, media_id: mediaId, download_url: base + '/api/v1/media/1203?exp=到期时间戳&sig=签名' };
+        mediaPull = { available: true, kind: 'voice', mime: 'audio/amr', size: 18432, media_id: mediaId, download_url: base + '/api/v1/messages/1203/media' };
+        extra = { format: 'amr' };
+        note = 'content 只是占位 [语音]；语音文件请用 media.download_url 获取，编码格式同时出现在 extra.format 与 media.mime 中。';
+      } else if (typeKey === 'video') {
+        id = 1204; msgType = 'video'; content = '[视频]'; mediaId = 'MEDIA_ID_VIDEO';
+        mediaHook = { available: true, kind: 'video', mime: 'video/mp4', size: 1245184, media_id: mediaId, download_url: base + '/api/v1/media/1204?exp=到期时间戳&sig=签名', thumb_available: true, thumb_url: base + '/api/v1/media/1204/thumb?exp=到期时间戳&sig=签名' };
+        mediaPull = { available: true, kind: 'video', mime: 'video/mp4', size: 1245184, media_id: mediaId, download_url: base + '/api/v1/messages/1204/media', thumb_available: true, thumb_url: base + '/api/v1/messages/1204/thumb' };
+        extra = { format: 'mp4' };
+        note = 'content 只是占位 [视频]；视频用 media.download_url 下载，封面用 media.thumb_url（没有封面时 thumb_available=false）。shortvideo 类型保持 type="shortvideo"，媒体字段相同。';
+      } else if (typeKey === 'file') {
+        id = 1205; msgType = 'file'; content = '季度报告.pdf'; mediaId = 'MEDIA_ID_FILE';
+        mediaHook = { available: true, kind: 'file', mime: 'application/pdf', size: 182344, file_name: '季度报告.pdf', media_id: mediaId, download_url: base + '/api/v1/media/1205?exp=到期时间戳&sig=签名' };
+        mediaPull = { available: true, kind: 'file', mime: 'application/pdf', size: 182344, file_name: '季度报告.pdf', media_id: mediaId, download_url: base + '/api/v1/messages/1205/media' };
+        extra = { file_name: '季度报告.pdf', file_size: 182344 };
+        note = 'content 是原文件名；文件本体请用 media.download_url 下载，文件名与大小同时放在 media 和 extra 中。';
+      } else if (typeKey === 'location') {
+        id = 1206; msgType = 'location'; content = '[位置] 广州塔'; mediaId = '';
+        extra = { latitude: 23.1065, longitude: 113.3245, scale: 15, label: '广州塔' };
+        note = 'content 是 [位置] 标签摘要；经纬度、缩放级别与地点名称在 extra 中，可直接用于地图或导航。';
+      } else if (typeKey === 'link') {
+        id = 1207; msgType = 'link'; content = '产品文档'; mediaId = '';
+        extra = { title: '产品文档', description: '发布说明与使用指南', url: 'https://example.com/docs' };
+        note = 'content 是链接标题；完整标题、描述与链接地址在 extra 中。';
+      } else if (typeKey === 'event') {
+        id = 1208; msgType = 'event'; content = '事件：subscribe'; mediaId = '';
+        extra = { event: 'subscribe' };
+        note = '微信事件会以 type="event" 转发，但不触发自动回复；具体事件名在 extra.event，菜单或场景值在 extra.event_key（如有）。';
+      } else {
+        note = '微信里发来的普通文本会原样放在 content；Markdown 也按普通文本转发（type 仍是 text），不会转成 HTML。';
+      }
+      var message = { id: id, bot_id: botId, bot_route: route, bot_name: displayName, direction: 'in', type: msgType, from: 'zhangsan', content: content, media_id: mediaId, received_at: stamp };
+      if (mediaPull) message.media = mediaPull;
+      if (extra) message.extra = extra;
+      var event = { event: 'message.received', message_id: id, bot: route, from: 'zhangsan', type: msgType, content: content, media_id: mediaId, received_at: stamp };
+      if (mediaHook) event.media = mediaHook;
+      if (extra) event.extra = extra;
+      var payload = kind === 'webhook' ? event : { messages: [message], next_after_id: id, has_more: false };
+      var download = '';
+      if (kind === 'webhook' && mediaHook) {
+        download = 'curl -sS -o 下载文件 "' + mediaHook.download_url + '"';
+        if (mediaHook.thumb_url) download += '\ncurl -sS -o 视频封面.jpg "' + mediaHook.thumb_url + '"';
+      } else if (kind === 'pull' && mediaPull) {
+        download = 'curl -sS -H "Authorization: Bearer <只读凭证>" -o 下载文件 "' + mediaPull.download_url + '"';
+        if (mediaPull.thumb_url) download += '\ncurl -sS -H "Authorization: Bearer <只读凭证>" -o 视频封面.jpg "' + mediaPull.thumb_url + '"';
+      }
+      var activeTab = null;
+      for (var ti = 0; ti < recvExampleTabs.length; ti++) if (recvExampleTabs[ti].key === typeKey) activeTab = recvExampleTabs[ti];
+      return {
+        note: note, json: JSON.stringify(payload, null, 2), download: download,
+        typeName: msgType, label: activeTab ? activeTab.label : typeKey
+      };
+    }
+    // 渲染第 7 步 / 示例弹窗中的类型浏览面板：左侧类型列表，右侧说明、JSON 与媒体下载示例。
+    // 参数：kind 为 webhook 或 pull；selected 为当前选中的类型 key（省略时读取向导状态）。
+    // 返回值：示例浏览面板 HTML 字符串。
+    function recvExamplesHtml(kind, selected) {
+      var state = kind === 'webhook' ? s.recv.webhook : s.recv.pull;
+      var active = selected || state.example || 'text';
+      var data = buildRecvExample(kind, active);
+      var h = '<div class="int-examples" aria-label="不同消息类型接收示例">';
+      h += '<div class="int-examples-head"><strong>不同消息类型会收到什么</strong><span>同一个' + (kind === 'webhook' ? '推送地址' : '拉取接口') + '，按 type 区分；点击左侧类型查看完整示例</span></div>';
+      h += '<div class="int-example-browser"><div class="int-example-list" role="tablist" aria-orientation="vertical" aria-label="消息类型示例">' + recvExampleTabs.map(function (item) {
+        return '<button type="button" role="tab" class="int-example-item' + (item.key === active ? ' is-active' : '') + '" aria-selected="' + (item.key === active ? 'true' : 'false') + '" data-int-example-tab="' + kind + '" data-example-type="' + item.key + '"><span>' + esc(item.label) + '</span><code>' + esc(item.key) + '</code></button>';
+      }).join('') + '</div><div class="int-example-detail" role="tabpanel" aria-live="polite">';
+      h += '<div class="int-example-detail-head"><div><span class="int-example-type-pill">type: ' + esc(data.typeName) + '</span><h3>' + esc(data.label) + '</h3></div><button type="button" class="btn btn-soft btn-sm" data-int-copy="' + esc(data.json) + '" data-idle-label="复制 JSON">复制 JSON</button></div>';
+      h += '<p class="int-examples-note">' + esc(data.note) + '</p>';
+      h += '<pre class="int-example-code" tabindex="0" aria-label="消息类型示例 JSON">' + esc(data.json) + '</pre>';
+      if (data.download) h += '<div class="int-example-download"><div class="int-example-download-head"><strong>下载媒体示例</strong><span>' + (kind === 'webhook' ? '直接使用签名链接' : '记得携带只读凭证') + '</span></div><pre class="int-example-code int-example-curl" tabindex="0" aria-label="媒体下载命令示例">' + esc(data.download) + '</pre></div>';
+      h += '<p class="int-examples-foot">' + esc(kind === 'webhook' ? '请求头带 x-wecom-notice-event: message.received；media.download_url 为带时效的签名链接，无需额外请求头。' : '请求头带 Authorization: Bearer <只读凭证>；media.download_url 与 media.thumb_url 也要带同一个 Token 才能下载。') + ' 媒体下载失败或已过期时 available=false。</p></div></div></div>';
+      return h;
+    }
+    // 绑定第 7 步示例类型切换，切换后保持当前向导状态并刷新右侧详情。
+    // 参数：kind 为 webhook 或 pull；target 为对应向导状态对象。
+    // 返回值：无。
+    function bindRecvExampleTabs(kind, target) {
+      all('[data-int-example-tab="' + kind + '"]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          target.example = btn.getAttribute('data-example-type') || 'text';
+          render(false);
+          var next = q('[data-int-example-tab="' + kind + '"][data-example-type="' + target.example + '"]');
+          if (next) next.focus();
+        });
+      });
     }
     function renderWebhook() {
       var w = s.recv.webhook, bot = currentRecvBot();
@@ -894,18 +1014,18 @@
       if (!bot) { h += '<div class="int-result is-warn"><p>请先返回选择一个应用。</p></div><button type="button" class="btn btn-primary" id="int-recv-back">返回选择方式</button>'; return h; }
       if (w.step === 1) {
         var existingUrl = w.url || (w.existing ? (w.existing.url || '') : '');
-        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 3 步，共 6 步</div><h2 id="int-step-title" tabindex="-1">你的服务在哪里接收回复？</h2><p class="int-desc">填写第 1 步选中的配置' + esc(botConfigLabel(bot)) + '的回复要推送到的公网 HTTPS 地址，例如你的后端 <code>/wecom/notify</code> 接口。保存时先不启用，等测试通过再开。</p>';
+        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 3 步，共 7 步</div><h2 id="int-step-title" tabindex="-1">你的服务在哪里接收回复？</h2><p class="int-desc">填写第 1 步选中的配置' + esc(botConfigLabel(bot)) + '的回复要推送到的公网 HTTPS 地址，例如你的后端 <code>/wecom/notify</code> 接口。保存时先不启用，等测试通过再开。</p>';
         if (w.replace && w.existing && w.existing.has_secret) h += '<div class="int-result is-warn"><strong>重新配置会生成新的签名密钥</strong><p>原接收地址和密钥将被替换；旧程序立即无法通过验签。实时转发会先关闭，等测试通过后再启用。</p></div>';
         h += '<label class="field int-field" for="int-wh-url-input"><span>后端接收地址</span><input class="input" id="int-wh-url-input" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://你的服务器/wecom/notify" value="' + esc(existingUrl) + '" aria-describedby="int-wh-url-help"><small class="hint" id="int-wh-url-help">平台向这个地址发送 POST；推荐公网 HTTPS。测试期间不要填写别的生产服务地址。</small></label><div id="int-wh-url-status" role="status" aria-live="polite"></div>';
         h += '<div class="int-actions"><button type="button" class="btn btn-quiet" id="int-recv-back">返回选择方式</button><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-webhook-save">保存地址并生成签名密钥</button></div></section>';
       } else if (w.step === 2) {
-        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 4 步，共 6 步 · 已保存地址</div><h2 id="int-step-title" tabindex="-1">保存这条签名密钥</h2><p class="int-desc">已为第 1 步选中的配置' + esc(botConfigLabel(bot)) + '生成独立签名密钥。你的服务用它验证请求确实来自平台。</p><div class="int-result is-warn"><strong>只显示这一次</strong><p>离开或刷新后无法再次查看。下一步的验证代码已经替你填入这条密钥。</p></div>';
+        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 4 步，共 7 步 · 已保存地址</div><h2 id="int-step-title" tabindex="-1">保存这条签名密钥</h2><p class="int-desc">已为第 1 步选中的配置' + esc(botConfigLabel(bot)) + '生成独立签名密钥。你的服务用它验证请求确实来自平台。</p><div class="int-result is-warn"><strong>只显示这一次</strong><p>离开或刷新后无法再次查看。下一步的验证代码已经替你填入这条密钥。</p></div>';
         h += '<div class="int-secret-label">签名密钥（Webhook secret）</div><div class="int-secret-row"><code class="int-secret" id="int-wh-secret" tabindex="0">' + esc(w.secret) + '</code><button type="button" class="btn btn-soft" data-int-copy="' + esc(w.secret) + '" data-idle-label="复制密钥">复制密钥</button></div>';
         h += '<label class="int-check"><input type="checkbox" id="int-wh-saved"' + (w.saved ? ' checked' : '') + '><span>我已保存好这条签名密钥</span></label>';
         h += '<div class="int-actions"><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-webhook-secret-next"' + (w.saved ? '' : ' disabled') + '>下一步：启动我的服务</button></div></section>';
       } else if (w.step === 3) {
         var code = verificationCode(w.secret || '');
-        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 5 步，共 6 步</div><h2 id="int-step-title" tabindex="-1">启动接收服务，再让平台发测试</h2><p class="int-desc">把下面代码保存为 <code>receive-test.js</code>，在公网服务器运行 <code>node receive-test.js</code>。它监听本机 3000 端口，验签成功返回 200，失败返回 401，并把通过验签的事件打到日志。请让 HTTPS 反向代理把 <code>' + esc(w.url) + '</code> 转到这个服务，再回来点测试。</p>';
+        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 5 步，共 7 步</div><h2 id="int-step-title" tabindex="-1">启动接收服务，再让平台发测试</h2><p class="int-desc">把下面代码保存为 <code>receive-test.js</code>，在公网服务器运行 <code>node receive-test.js</code>。它监听本机 3000 端口，验签成功返回 200，失败返回 401，并把通过验签的事件打到日志。请让 HTTPS 反向代理把 <code>' + esc(w.url) + '</code> 转到这个服务，再回来点测试。</p>';
         h += '<pre class="int-config-code" id="int-verify-code" tabindex="0" aria-label="可直接运行的验签服务代码">' + esc(code) + '</pre><div class="int-actions int-actions-wrap"><button type="button" class="btn btn-quiet" id="int-webhook-back-url">修改地址</button><span class="int-spacer"></span><button type="button" class="btn btn-soft" data-int-copy="' + esc(code) + '" data-idle-label="复制验证代码">复制验证代码</button><button type="button" class="btn btn-primary btn-lg" id="int-webhook-test">我的服务已启动，发送测试事件</button></div>';
         var tr = w.testResult;
         if (tr) {
@@ -919,7 +1039,7 @@
         }
         h += '</section>';
       } else if (w.step === 4) {
-        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 6 步，共 6 步</div><h2 id="int-step-title" tabindex="-1">最后，用微信发一条真实回复</h2><p class="int-desc">实时转发已启用。请在手机微信里给你平时收到该应用通知的会话发一条测试消息，例如：接收测试。发完回来检查平台是否收到，以及是否推送到你的服务。</p><p class="int-muted int-small">配置名' + esc(botConfigLabel(bot)) + '只用于在本平台区分应用，手机微信里可能显示为企业的应用名。</p>';
+        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 6 步，共 7 步</div><h2 id="int-step-title" tabindex="-1">最后，用微信发一条真实回复</h2><p class="int-desc">实时转发已启用。请在手机微信里给你平时收到该应用通知的会话发一条测试消息，例如：接收测试。发完回来检查平台是否收到，以及是否推送到你的服务。</p><p class="int-muted int-small">配置名' + esc(botConfigLabel(bot)) + '只用于在本平台区分应用，手机微信里可能显示为企业的应用名。</p>';
         if (w.baselineError) h += '<div class="int-result is-danger" role="alert"><strong>暂时无法准备真实消息检查</strong><p>' + esc(w.baselineError) + '</p></div><div class="int-actions"><span class="int-spacer"></span><button type="button" class="btn btn-primary" id="int-inbound-retry">重试准备检查</button></div>';
         if (w.baselineLoading) h += '<div class="int-inline-status" role="status"><span class="spinner" aria-hidden="true"></span>正在准备接收检查…</div>';
         var ev = w.evidence;
@@ -932,13 +1052,17 @@
           } else {
             h += '<div class="int-result is-info" role="status"><strong>平台已收到你的微信测试消息</strong><p>入站消息编号 #' + esc(ev.id) + '。平台正在推送到你的服务，或尚未拿到投递结果，请稍后再检查一次。</p></div>';
           }
-          h += '<div class="int-actions int-actions-wrap"><button type="button" class="btn btn-soft" id="int-inbound-check"' + (w.checking ? ' disabled' : '') + '>' + (w.checking ? '正在检查…' : '再检查一次') + '</button><span class="int-spacer"></span>' + (delivered ? '<button type="button" class="btn btn-primary btn-lg" id="int-recv-confirm">我的服务也已收到，完成配置</button>' : '') + '</div>';
+          h += '<div class="int-actions int-actions-wrap"><button type="button" class="btn btn-soft" id="int-inbound-check"' + (w.checking ? ' disabled' : '') + '>' + (w.checking ? '正在检查…' : '再检查一次') + '</button><span class="int-spacer"></span>' + (delivered ? '<button type="button" class="btn btn-ghost" id="int-recv-confirm">跳过示例，直接完成</button><button type="button" class="btn btn-primary btn-lg" id="int-webhook-examples">下一步：查看消息类型示例</button>' : '') + '</div>';
         } else {
           if (w.checkError) h += '<div class="int-result is-danger" role="alert"><strong>检查没有完成</strong><p>' + esc(w.checkError) + '</p></div>';
           else if (w.checked) h += '<div class="int-result is-warn" role="status"><strong>平台还没有收到这条新回复</strong><ol class="int-checklist"><li>确认消息是从手机微信里你平时收到该应用通知的会话发出的，而不是发到了另一个企业应用的会话。</li><li>等几秒后重新检查；微信回调可能有短暂延迟。</li><li>若一直收不到，请管理员查看该应用的回调配置是否仍然有效。</li></ol></div>';
           h += '<div class="int-actions"><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-inbound-check"' + (w.baselineLoading || w.baseline == null || w.checking ? ' disabled' : '') + '>' + (w.checking ? '正在检查…' : (w.checked ? '我已发送，再检查一次' : '我已在微信发送，检查是否收到')) + '</button></div>';
         }
         h += '</section>';
+      } else if (w.step === 5) {
+        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 7 步，共 7 步</div><h2 id="int-step-title" tabindex="-1">你的服务会收到哪些消息？</h2><p class="int-desc">接收已配通。下面列出同一个推送地址会收到的消息类型，示例与实际转发 JSON 一致；点击左侧类型查看媒体下载方式，可直接复制 JSON。</p>';
+        h += recvExamplesHtml('webhook');
+        h += '<div class="int-actions"><button type="button" class="btn btn-quiet" id="int-webhook-examples-back">上一步：返回测试结果</button><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-recv-confirm">完成配置</button></div></section>';
       }
       return h;
     }
@@ -947,6 +1071,8 @@
       var back = q('#int-recv-back'); if (back) back.addEventListener('click', function () { s.recv = newRecv(s.recv.botId); s.recv.hubStep = 2; s.screen = 'receive-home'; render(true); });
       var reload = q('#int-webhook-reload'); if (reload) reload.addEventListener('click', function () { initWebhook(false); });
       var replace = q('#int-webhook-replace'); if (replace) replace.addEventListener('click', function () { w.replace = true; w.url = (w.existing && w.existing.url) || ''; render(true); });
+      var cf = q('#int-recv-confirm');
+      if (cf) cf.addEventListener('click', function () { s.recv.completed = { method: 'webhook', botId: s.recv.botId }; s.screen = 'recv-done'; render(true); });
       if (w.step === 1) {
         var input = q('#int-wh-url-input'); if (input) { input.addEventListener('input', function () { w.url = input.value; }); root.setTimeout(function () { if (alive && q('#int-wh-url-input') === input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); } }, 0); }
         var save = q('#int-webhook-save'); if (save) save.addEventListener('click', async function () {
@@ -981,7 +1107,11 @@
           } catch (e) { if (!alive) return; w.baselineLoading = false; w.baselineError = (e && e.message) || '请返回重试。'; w.busy = false; restore(); if (s.screen === 'recv-webhook') render(false); }
         });
       } else if (w.step === 4) {
-        var check = q('#int-inbound-check'); if (check) check.addEventListener('click', checkInbound); var retryPrep = q('#int-inbound-retry'); if (retryPrep) retryPrep.addEventListener('click', prepareInbound); var cf = q('#int-recv-confirm'); if (cf) cf.addEventListener('click', function () { s.recv.completed = { method: 'webhook', botId: s.recv.botId }; s.screen = 'recv-done'; render(true); });
+        var check = q('#int-inbound-check'); if (check) check.addEventListener('click', checkInbound); var retryPrep = q('#int-inbound-retry'); if (retryPrep) retryPrep.addEventListener('click', prepareInbound);
+        var examplesNext = q('#int-webhook-examples'); if (examplesNext) examplesNext.addEventListener('click', function () { w.step = 5; render(true); });
+      } else if (w.step === 5) {
+        var examplesBack = q('#int-webhook-examples-back'); if (examplesBack) examplesBack.addEventListener('click', function () { w.step = 4; render(true); });
+        bindRecvExampleTabs('webhook', w);
       }
     }
     async function prepareInbound() {
@@ -1023,7 +1153,7 @@
         var restore = setBusy(create, '正在创建…');
         try {
           var data = await ctx.api('/api/admin/tokens', { method: 'POST', body: { name: v.value, bot_id: Number(s.recv.botId), expires_in_days: Number(p.days) || 90 } });
-          if (!alive) return; p.secret = data.token; p.tokenId = data.item && data.item.id; p.name = (data.item && data.item.name) || v.value; p.saved = false; p.testReady = false; p.result = null; render(true);
+          if (!alive) return; p.secret = data.token; p.tokenId = data.item && data.item.id; p.name = (data.item && data.item.name) || v.value; p.saved = false; p.testReady = false; p.result = null; p.showExamples = false; render(true);
         } catch (e) { restore(); if (alive && st) st.innerHTML = '<div class="int-result is-danger" role="alert"><p>' + esc((e && e.message) || '创建失败，请稍后重试。') + '</p></div>'; }
       });
       var saved = q('#int-pull-saved'); if (saved) saved.addEventListener('change', function () { p.saved = saved.checked; render(false); var nx = q('#int-pull-next'); if (nx) nx.focus(); });
@@ -1035,6 +1165,9 @@
       });
       var check = q('#int-pull-check'); if (check) check.addEventListener('click', checkPull);
       var cf = q('#int-recv-confirm'); if (cf) cf.addEventListener('click', function () { s.recv.completed = { method: 'pull', botId: s.recv.botId }; s.screen = 'recv-done'; render(true); });
+      var examplesNext = q('#int-pull-examples'); if (examplesNext) examplesNext.addEventListener('click', function () { p.showExamples = true; render(true); });
+      var examplesBack = q('#int-pull-examples-back'); if (examplesBack) examplesBack.addEventListener('click', function () { p.showExamples = false; render(true); });
+      if (p.showExamples) bindRecvExampleTabs('pull', p);
     }
     async function checkPull() {
       var r = s.recv, p = r.pull; if (p.checking || !p.secret || !p.testReady) return;
@@ -1058,37 +1191,41 @@
     }
     function renderPull() {
       var r = s.recv, p = r.pull, bot = currentRecvBot();
-      var pullStep = !p.secret ? 3 : (!p.saved ? 4 : (!p.testReady ? 5 : 6));
+      var pullStep = (p.showExamples && p.testReady) ? 7 : (!p.secret ? 3 : (!p.saved ? 4 : (!p.testReady ? 5 : 6)));
       var h = pageHead('接收回复 · 程序来拉取', '没有公网服务器也能收：先建只读凭证，再用微信真实回复验证它确实能读到。');
       h += progress(RECV_PULL_LABELS, pullStep);
       h += '<section class="card int-focus" aria-labelledby="int-step-title">';
       if (!bot) { h += '<h2 id="int-step-title" tabindex="-1">请先选择应用</h2><div class="int-actions"><button type="button" class="btn btn-primary" id="int-pull-back">返回</button></div>'; return h + '</section>'; }
-      if (!p.secret) {
-        h += '<div class="int-eyebrow">第 3 步，共 6 步</div><h2 id="int-step-title" tabindex="-1">创建一条只读凭证</h2><p class="int-desc">它只能读取第 1 步选中的配置' + esc(botConfigLabel(bot)) + '收到的消息。你的程序带它分页拉取，不占用公网地址，也不能发送微信通知。</p>';
+      if (p.showExamples && p.testReady) {
+        h += '<div class="int-eyebrow">第 7 步，共 7 步</div><h2 id="int-step-title" tabindex="-1">你的程序会读到哪些消息？</h2><p class="int-desc">拉取已经验证通过。下面列出 GET /api/v1/messages 返回的不同消息类型，示例与实际返回结构一致；点击左侧类型查看媒体下载方式，可直接复制 JSON。</p>';
+        h += recvExamplesHtml('pull');
+        h += '<div class="int-actions"><button type="button" class="btn btn-quiet" id="int-pull-examples-back">上一步：返回测试结果</button><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-recv-confirm">完成配置</button></div>';
+      } else if (!p.secret) {
+        h += '<div class="int-eyebrow">第 3 步，共 7 步</div><h2 id="int-step-title" tabindex="-1">创建一条只读凭证</h2><p class="int-desc">它只能读取第 1 步选中的配置' + esc(botConfigLabel(bot)) + '收到的消息。你的程序带它分页拉取，不占用公网地址，也不能发送微信通知。</p>';
         h += '<label class="field int-field" for="int-pull-name"><span>给使用这条凭证的程序起个名字</span><input class="input" id="int-pull-name" type="text" maxlength="40" autocomplete="off" spellcheck="false" value="' + esc(p.name) + '"></label>';
         h += '<label class="field int-field" for="int-pull-days"><span>有效期限</span><select class="input" id="int-pull-days"><option value="30"' + (Number(p.days) === 30 ? ' selected' : '') + '>30 天</option><option value="90"' + (Number(p.days) === 90 ? ' selected' : '') + '>90 天（推荐）</option><option value="180"' + (Number(p.days) === 180 ? ' selected' : '') + '>180 天</option><option value="365"' + (Number(p.days) === 365 ? ' selected' : '') + '>365 天</option></select><small class="hint">到期后凭证失效，需要重新创建。平台只保存凭证摘要。</small></label><div id="int-pull-status" role="status" aria-live="polite"></div>';
         h += '<div class="int-actions"><button type="button" class="btn btn-quiet" id="int-pull-back">返回选择方式</button><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-pull-create">创建读取凭证</button></div>';
       } else if (!p.testReady) {
         if (!p.saved) {
-          h += '<div class="int-eyebrow">第 4 步，共 6 步 · 已创建读取凭证</div><h2 id="int-step-title" tabindex="-1">保存这条读取凭证</h2><p class="int-desc">它和通知密钥、签名密钥不是同一个东西；这条只用于拉取第 1 步选中的配置' + esc(botConfigLabel(bot)) + '收到的消息。</p><div class="int-result is-warn"><strong>只显示这一次</strong><p>离开或刷新后无法再次查看。请现在复制保存到你的拉取程序里。</p></div>';
+          h += '<div class="int-eyebrow">第 4 步，共 7 步 · 已创建读取凭证</div><h2 id="int-step-title" tabindex="-1">保存这条读取凭证</h2><p class="int-desc">它和通知密钥、签名密钥不是同一个东西；这条只用于拉取第 1 步选中的配置' + esc(botConfigLabel(bot)) + '收到的消息。</p><div class="int-result is-warn"><strong>只显示这一次</strong><p>离开或刷新后无法再次查看。请现在复制保存到你的拉取程序里。</p></div>';
           h += '<div class="int-secret-label">读取凭证（只读 Token）</div><div class="int-secret-row"><code class="int-secret" id="int-pull-secret" tabindex="0">' + esc(p.secret) + '</code><button type="button" class="btn btn-soft" data-int-copy="' + esc(p.secret) + '" data-idle-label="复制凭证">复制凭证</button></div>';
           h += '<label class="int-check"><input type="checkbox" id="int-pull-saved"' + (p.saved ? ' checked' : '') + '><span>我已保存好这条读取凭证</span></label>';
           if (p.error) h += '<div class="int-result is-danger" role="alert"><p>' + esc(p.error) + '</p></div>';
           h += '<div class="int-actions"><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-pull-next"' + (p.saved && !p.loading ? '' : ' disabled') + '>' + (p.loading ? '正在准备检查…' : '下一步：用微信发一条真实回复') + '</button></div>';
         } else {
-          h += '<div class="int-eyebrow">第 5 步，共 6 步 · 凭证已保存</div><h2 id="int-step-title" tabindex="-1">准备用真实微信回复测试</h2><p class="int-desc">下一步会先记录当前消息位置，再由你在手机微信里给平时收到该应用通知的会话发一条新消息。随后平台用这条只读凭证调用读取接口，确认能拉到你的新消息。</p>';
+          h += '<div class="int-eyebrow">第 5 步，共 7 步 · 凭证已保存</div><h2 id="int-step-title" tabindex="-1">准备用真实微信回复测试</h2><p class="int-desc">下一步会先记录当前消息位置，再由你在手机微信里给平时收到该应用通知的会话发一条新消息。随后平台用这条只读凭证调用读取接口，确认能拉到你的新消息。</p>';
           if (p.loading) h += '<div class="int-inline-status" role="status"><span class="spinner" aria-hidden="true"></span>正在准备检查…</div>';
           if (p.error) h += '<div class="int-result is-danger" role="alert"><p>' + esc(p.error) + '</p></div>';
           h += '<div class="int-actions"><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-pull-next"' + (p.loading ? ' disabled' : '') + '>' + (p.loading ? '正在准备检查…' : (p.error ? '重试准备检查' : '准备检查，去微信发消息')) + '</button></div>';
         }
       } else {
-        h += '<div class="int-eyebrow">第 6 步，共 6 步</div><h2 id="int-step-title" tabindex="-1">用微信发一条真实回复</h2><p class="int-desc">请在手机微信里给你平时收到该应用通知的那个会话发送一条测试消息，例如：接收测试。发完回来点检查，平台会用你刚保存的只读凭证读取新消息。</p><p class="int-muted int-small">配置名' + esc(botConfigLabel(bot)) + '只用于在本平台区分应用，手机微信里可能显示为企业的应用名。</p>';
+        h += '<div class="int-eyebrow">第 6 步，共 7 步</div><h2 id="int-step-title" tabindex="-1">用微信发一条真实回复</h2><p class="int-desc">请在手机微信里给你平时收到该应用通知的那个会话发送一条测试消息，例如：接收测试。发完回来点检查，平台会用你刚保存的只读凭证读取新消息。</p><p class="int-muted int-small">配置名' + esc(botConfigLabel(bot)) + '只用于在本平台区分应用，手机微信里可能显示为企业的应用名。</p>';
         var res = p.result;
         if (p.error) h += '<div class="int-result is-danger" role="alert"><p>' + esc(p.error) + '</p></div>';
         if (res) {
           if (res.verified) {
             h += '<div class="int-result is-success" role="status"><strong>读取凭证已验证：已通过 API 拉到你的微信测试消息</strong><p>消息编号 #' + esc(res.message.id) + ' · ' + esc(ctx.fmtTime(res.message.created_at)) + '<br>内容：' + esc(String(res.message.content || '').slice(0, 120)) + '</p></div>';
-            h += '<p class="int-desc">在程序中使用这条凭证即可。下面是刚验证成功的拉取命令，已带上本次的只读凭证：</p><pre class="int-config-code" tabindex="0">' + esc(pullCurl(p)) + '</pre><div class="int-actions int-actions-wrap"><button type="button" class="btn btn-ghost" id="int-pull-check">再拉取一次</button><span class="int-spacer"></span><button type="button" class="btn btn-soft" data-int-copy="' + esc(pullCurl(p)) + '" data-idle-label="复制拉取命令">复制拉取命令</button><button type="button" class="btn btn-primary btn-lg" id="int-recv-confirm">已确认，完成配置</button></div>';
+            h += '<p class="int-desc">在程序中使用这条凭证即可。下面是刚验证成功的拉取命令，已带上本次的只读凭证：</p><pre class="int-config-code" tabindex="0">' + esc(pullCurl(p)) + '</pre><div class="int-actions int-actions-wrap"><button type="button" class="btn btn-ghost" id="int-pull-check">再拉取一次</button><span class="int-spacer"></span><button type="button" class="btn btn-soft" data-int-copy="' + esc(pullCurl(p)) + '" data-idle-label="复制拉取命令">复制拉取命令</button><button type="button" class="btn btn-ghost" id="int-recv-confirm">跳过示例，直接完成</button><button type="button" class="btn btn-primary btn-lg" id="int-pull-examples">下一步：查看消息类型示例</button></div>';
           } else if (res.waiting) {
             h += '<div class="int-result is-warn" role="status"><strong>' + esc(res.title) + '</strong><p>' + esc(res.message) + '</p></div><div class="int-actions int-actions-wrap"><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-pull-check"' + (p.checking ? ' disabled' : '') + '>' + (p.checking ? '正在拉取…' : '我已发送，再读取一次') + '</button></div>';
           } else {
@@ -1135,7 +1272,9 @@
       h += '</div><div class="int-manage-section"><h3>回复推送地址（Webhook）</h3>';
       if (mgr.webhook && mgr.webhook.url) h += '<p class="int-manage-kv"><span>地址</span><code>' + esc(mgr.webhook.url) + '</code></p><p class="int-manage-kv"><span>状态</span><strong>' + (mgr.webhook.enabled ? '实时转发已开启' : '实时转发未开启') + ' · 签名密钥' + (mgr.webhook.has_secret ? '已配置' : '未配置') + '</strong></p>';
       else h += '<p class="int-empty-inline">当前应用还没有配置回复推送地址。</p>';
-      h += '<button type="button" class="btn btn-soft btn-sm" id="int-manage-webhook">' + (mgr.webhook && mgr.webhook.has_secret ? '重新配置接收地址' : '配置接收地址') + '</button></div></div>';
+      h += '<button type="button" class="btn btn-soft btn-sm" id="int-manage-webhook">' + (mgr.webhook && mgr.webhook.has_secret ? '重新配置接收地址' : '配置接收地址') + '</button></div>' +
+        '<div class="int-manage-section"><h3>消息类型示例</h3><p class="int-muted int-small">查看推送地址或拉取接口会收到的文本、图片、语音、视频、文件、位置、链接与事件示例。</p>' +
+        '<button type="button" class="btn btn-soft btn-sm" id="int-manage-examples">查看消息类型示例</button></div></div>';
       return h;
     }
     function drawManager() { var el = doc.getElementById('int-manage'); if (!el) return; el.innerHTML = managerHtml(); bindManager(el); }
@@ -1157,6 +1296,7 @@
       var sel = el.querySelector('#int-manage-bot'); if (sel) sel.addEventListener('change', function () { loadManager(Number(sel.value)); });
       var retry = el.querySelector('#int-manage-retry'); if (retry) retry.addEventListener('click', function () { loadManager(mgr.botId); });
       var wh = el.querySelector('#int-manage-webhook'); if (wh) wh.addEventListener('click', function () { var id = mgr.botId; ctx.closeModal(); startReceive(id, 'webhook', true); });
+      var ex = el.querySelector('#int-manage-examples'); if (ex) ex.addEventListener('click', openRecvExamplesModal);
       var cancel = el.querySelector('[data-m-cancel]'); if (cancel) cancel.addEventListener('click', function () { mgr.confirm = null; drawManager(); });
       Array.prototype.slice.call(el.querySelectorAll('[data-m-revoke-key]')).forEach(function (btn) { btn.addEventListener('click', function () { mgr.confirm = { kind: 'key', id: Number(btn.getAttribute('data-m-revoke-key')), name: btn.getAttribute('data-m-name') || '这条通知密钥' }; drawManager(); var c = doc.querySelector('[data-m-confirm]'); if (c) c.focus(); }); });
       Array.prototype.slice.call(el.querySelectorAll('[data-m-revoke-token]')).forEach(function (btn) { btn.addEventListener('click', function () { mgr.confirm = { kind: 'token', id: Number(btn.getAttribute('data-m-revoke-token')), name: btn.getAttribute('data-m-name') || '这条只读凭证' }; drawManager(); var c = doc.querySelector('[data-m-confirm]'); if (c) c.focus(); }); });
@@ -1173,6 +1313,30 @@
       var preferred = s.recv.botId || s.botId || defaultBotId();
       ctx.openModal({ title: '已有配置管理', wide: true, bodyHtml: '<div id="int-manage" class="int-manage-root"><div class="int-inline-status" role="status"><span class="spinner" aria-hidden="true"></span>正在读取已有配置…</div></div>' });
       loadManager(preferred);
+    }
+    // 打开“消息类型示例”弹窗，可在 Webhook 推送与 API 拉取两种返回结构间切换并查看各消息类型。
+    // 参数：无。
+    // 返回值：无。
+    function openRecvExamplesModal() {
+      var chosen = { kind: 'webhook', example: 'text' };
+      ctx.openModal({ title: '消息类型示例', wide: true, bodyHtml: '<div id="int-examples-modal" class="int-examples-modal"></div>' });
+      function draw() {
+        var el = doc.getElementById('int-examples-modal');
+        if (!el) return;
+        var h = '<div class="int-examples-source" role="tablist" aria-label="示例来源">' +
+          '<button type="button" role="tab" class="int-example-tab' + (chosen.kind === 'webhook' ? ' is-active' : '') + '" aria-selected="' + (chosen.kind === 'webhook' ? 'true' : 'false') + '" data-ex-kind="webhook">Webhook 推送事件</button>' +
+          '<button type="button" role="tab" class="int-example-tab' + (chosen.kind === 'pull' ? ' is-active' : '') + '" aria-selected="' + (chosen.kind === 'pull' ? 'true' : 'false') + '" data-ex-kind="pull">API 拉取响应</button></div>' +
+          recvExamplesHtml(chosen.kind, chosen.example);
+        el.innerHTML = h;
+        Array.prototype.slice.call(el.querySelectorAll('[data-ex-kind]')).forEach(function (btn) {
+          btn.addEventListener('click', function () { chosen.kind = btn.getAttribute('data-ex-kind') || 'webhook'; draw(); var again = doc.querySelector('#int-examples-modal [data-ex-kind="' + chosen.kind + '"]'); if (again) again.focus(); });
+        });
+        Array.prototype.slice.call(el.querySelectorAll('[data-int-example-tab]')).forEach(function (btn) {
+          btn.addEventListener('click', function () { chosen.example = btn.getAttribute('data-example-type') || 'text'; draw(); var again = doc.querySelector('#int-examples-modal [data-int-example-tab="' + chosen.kind + '"][data-example-type="' + chosen.example + '"]'); if (again) again.focus(); });
+        });
+        bindCopy(el);
+      }
+      draw();
     }
 
     render(false);

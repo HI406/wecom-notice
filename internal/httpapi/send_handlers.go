@@ -17,6 +17,7 @@ import (
 
 	"wecom-notice/internal/pipeline"
 	"wecom-notice/internal/store"
+	"wecom-notice/internal/webhook"
 	"wecom-notice/internal/wecom"
 )
 
@@ -366,17 +367,18 @@ func apiMessageMediaKind(msgType string) string {
 
 // apiMessage 是拉取 API 返回的单条消息结构。
 type apiMessage struct {
-	ID         int64     `json:"id"`
-	BotID      int64     `json:"bot_id"`
-	BotRoute   string    `json:"bot_route"`
-	BotName    string    `json:"bot_name"`
-	Direction  string    `json:"direction"`
-	Type       string    `json:"type"`
-	From       string    `json:"from"`
-	Content    string    `json:"content"`
-	MediaID    string    `json:"media_id"`
-	ReceivedAt string    `json:"received_at"`
-	Media      *apiMedia `json:"media,omitempty"`
+	ID         int64          `json:"id"`
+	BotID      int64          `json:"bot_id"`
+	BotRoute   string         `json:"bot_route"`
+	BotName    string         `json:"bot_name"`
+	Direction  string         `json:"direction"`
+	Type       string         `json:"type"`
+	From       string         `json:"from"`
+	Content    string         `json:"content"`
+	MediaID    string         `json:"media_id"`
+	ReceivedAt string         `json:"received_at"`
+	Media      *apiMedia      `json:"media,omitempty"`
+	Extra      map[string]any `json:"extra,omitempty"`
 }
 
 // authenticateReadToken 校验读取 API Token（存在、未过期），并节流更新最近使用时间。
@@ -454,13 +456,14 @@ func (s *Server) handleAPIMessages(w http.ResponseWriter, r *http.Request) {
 			ID: m.ID, BotID: m.BotID, BotRoute: m.BotRoute, BotName: m.BotName,
 			Direction: m.Direction, Type: m.MsgType, From: m.Sender,
 			Content: m.Content, MediaID: m.MediaID, ReceivedAt: m.CreatedAt,
+			Extra: webhook.ParseExtraFields(m.Extra),
 		}
 		if kind := apiMessageMediaKind(m.MsgType); kind != "" {
 			if m.HasMedia && !m.MediaExpired {
 				mediaPath := baseURL + "/api/v1/messages/" + strconv.FormatInt(m.ID, 10)
 				info := &apiMedia{Available: true, Kind: kind, Mime: m.MediaMime, Size: m.MediaSize, MediaID: m.MediaID,
-					DownloadURL: mediaPath + "/media"}
-				if kind == "video" {
+					FileName: m.MediaOriginalName, DownloadURL: mediaPath + "/media"}
+				if kind == "video" && m.MediaHasThumb {
 					info.ThumbAvailable = true
 					info.ThumbURL = mediaPath + "/thumb"
 				}
@@ -816,6 +819,8 @@ func (s *Server) handleDevSimulateCallback(w http.ResponseWriter, r *http.Reques
 		ThumbMediaID string `json:"thumb_media_id"`
 		FileName     string `json:"file_name"`
 		FileSize     int64  `json:"file_size"`
+		Event        string `json:"event"`
+		EventKey     string `json:"event_key"`
 		LocationX    string `json:"location_x"`
 		LocationY    string `json:"location_y"`
 		Scale        string `json:"scale"`
@@ -870,7 +875,7 @@ func (s *Server) handleDevSimulateCallback(w http.ResponseWriter, r *http.Reques
 		MsgType: msgType, Content: req.Content, MediaId: strings.TrimSpace(req.MediaID),
 		MsgId: time.Now().UnixNano() % 1_000_000_000, AgentID: bot.AgentID,
 		Format: req.Format, ThumbMediaId: strings.TrimSpace(req.ThumbMediaID),
-		FileName: req.FileName, FileSize: req.FileSize,
+		FileName: req.FileName, FileSize: req.FileSize, Event: req.Event, EventKey: req.EventKey,
 		LocationX: req.LocationX, LocationY: req.LocationY, Scale: req.Scale, Label: req.Label,
 		Title: req.Title, Description: req.Description, Url: req.URL,
 	}

@@ -389,9 +389,19 @@ func TestV33InboundMediaTypesAndCleanup(t *testing.T) {
 	}
 	msgList, _ := decodeMap(t, data)["messages"].([]any)
 	foundVideo := false
+	foundFile := false
 	for _, raw := range msgList {
 		item, _ := raw.(map[string]any)
-		if item == nil || item["from"] != "video_user" {
+		if item == nil {
+			continue
+		}
+		if item["from"] == "file_user" {
+			fm, _ := item["media"].(map[string]any)
+			if fm != nil && fm["kind"] == "file" && fm["file_name"] == "季度报告.pdf" {
+				foundFile = true
+			}
+		}
+		if item["from"] != "video_user" {
 			continue
 		}
 		m, _ := item["media"].(map[string]any)
@@ -406,6 +416,9 @@ func TestV33InboundMediaTypesAndCleanup(t *testing.T) {
 	}
 	if !foundVideo {
 		t.Fatalf("API 消息列表未找到视频媒体扩展字段: %s", string(data))
+	}
+	if !foundFile {
+		t.Fatalf("API 消息列表未找到文件名的 media.file_name 字段: %s", string(data))
 	}
 	_ = sendKey
 
