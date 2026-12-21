@@ -20,6 +20,7 @@
       method: 'POST', msgType: 'text', message: DEFAULT_MESSAGE,
       imageUrl: '', cardTitle: '', cardDesc: '', cardUrl: '', cardBtn: '',
       selfResult: null, selfNotReceived: false, sending: false,
+      skipTest: false, skippedTest: false,
       sourceLoading: false, sourceChecking: false, sourceBaseline: null, sourceError: '',
       sourceChecked: false, sourceEvidence: null, sourceNotReceived: false, done: false };
   }
@@ -270,9 +271,11 @@
         if (p.sourceLoading) h += '<div class="int-inline-status" role="status"><span class="spinner" aria-hidden="true"></span>正在准备服务端检查…</div>';
         else if (p.sourceError) h += '<div class="int-result is-danger" role="alert"><strong>暂时无法完成服务端检查</strong><p>' + esc(p.sourceError) + '</p></div>';
         var ev = p.sourceEvidence;
+        var verifiedSource = false;
         if (ev) {
           var kind = C.classifySourceMessage(ev);
           if (kind.sent) {
+            verifiedSource = true;
             h += '<div class="int-result is-success" role="status"><strong>服务端已收到你的程序发来的测试请求</strong><p>消息编号 #' + esc(ev.id) + ' · ' + esc(ctx.fmtTime(ev.created_at)) + '<br>请求内容：' + esc(String(ev.content || '').slice(0, 120)) + (String(ev.content || '').length > 120 ? '…' : '') + '</p></div>';
             h += '<p class="int-question">手机微信也收到了这条由你自己程序发出的通知吗？</p>';
             if (p.sourceNotReceived) h += '<div class="int-result is-warn" role="alert"><strong>服务端已收到，但手机没看到时</strong><ol class="int-checklist"><li>打开你刚才实际收到测试通知的那个个人微信会话，下拉查看最新消息，确认文字与上面请求内容一致。</li><li>如果消息编号与刚才不同，说明请求到了但内容可能不是这条测试，请检查程序里填的 msg。</li><li>确认程序使用的是第 4 步的推送地址和专用密钥，而不是其它应用的配置。</li><li>修改程序后重新发一条，再回来检查；仍异常请把消息编号交给管理员。</li></ol></div>';
@@ -293,6 +296,11 @@
         if (p.sourceError && !p.sourceLoading) btns += '<button type="button" class="btn btn-primary" id="int-source-retry-prepare">重试准备检查</button>';
         h += '<div class="int-actions int-actions-wrap">'+btns+'</div>';
         if (p.sourceBaseline != null && !p.sourceError) h += '<p class="int-muted int-small">本次只检查进入服务端的新测试请求，不会用平台自测的消息冒充你的程序。</p>';
+        if (!verifiedSource) {
+          h += '<div class="int-skip-box"><label class="int-skip-check" for="int-skip-test"><input type="checkbox" id="int-skip-test"' + (p.skipTest ? ' checked' : '') + '><span><strong>接入端不方便测试？先跳过实际测试</strong><small>勾选后可跳过“用你的程序发送并检查服务端”，直接保存当前配置；不会撤销已创建的通知密钥。</small></span></label>';
+          if (p.skipTest) h += '<div class="int-result is-warn int-skip-warning" role="alert"><strong>你正在跳过实际测试</strong><p>未经测试无法确认推送地址、sendkey 和消息参数是否填写正确；正式发送时可能收不到消息。请自行核对第 4 步配置，或之后回到「通知接入」重新测试。</p></div><div class="int-actions"><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-skip-confirm">我了解风险，跳过测试并完成</button></div>';
+          h += '</div>';
+        }
         h += '</section>'; return h;
       }
       return h;
@@ -352,15 +360,20 @@
     }
     function renderPushDone() {
       var p = s.push, bot = currentPushBot();
+      var skipped = !!p.skippedTest;
       var actions = (s.intent === 'both' ? '<button type="button" class="btn btn-primary btn-sm" id="int-go-receive">下一步：配置接收回复</button>' : '') +
         '<button type="button" class="btn btn-ghost btn-sm" id="int-push-again">再配一个通知</button>';
-      var h = pageHead('通知发送已确认收到', '最后一步，以你和手机实际收到为准。', actions);
+      var h = pageHead(skipped ? '通知发送配置已保存（未测试）' : '通知发送已确认收到', skipped ? '你选择了跳过实际测试，请留意未验证风险。' : '最后一步，以你和手机实际收到为准。', actions);
       h += '<section class="card int-done int-done-wide">' +
-        '<div class="int-done-hero"><div class="int-done-mark" aria-hidden="true">✓</div><div><div class="int-done-eyebrow">配置完成</div><h2 id="int-done-title" tabindex="-1">发送通知已经配通</h2><p class="int-lead">发往第 1 步所选配置' + esc(botConfigLabel(bot)) + '的通知已通过两次真实验证。</p></div></div>' +
-        '<div class="int-done-panel"><div class="int-done-panel-head"><span>平台自测</span><span class="badge ok">全部通过</span></div><ul class="int-done-list"><li><span>平台自测</span><strong>你已在微信确认收到</strong></li><li><span>你的程序测试</span><strong>服务端收到请求，微信确认收到</strong></li></ul></div>' +
+        '<div class="int-done-hero"><div class="int-done-mark' + (skipped ? ' is-warn' : '') + '" aria-hidden="true">' + (skipped ? '!' : '✓') + '</div><div><div class="int-done-eyebrow' + (skipped ? ' is-warn' : '') + '">' + (skipped ? '已保存 · 未测试' : '配置完成') + '</div><h2 id="int-done-title" tabindex="-1">' + (skipped ? '发送通知配置已保存，但尚未测试' : '发送通知已经配通') + '</h2><p class="int-lead">' + (skipped
+          ? '发往第 1 步所选配置' + esc(botConfigLabel(bot)) + '的通知配置和密钥已保留；由于跳过了实际测试，暂时无法确认推送地址、密钥和消息参数是否完全正确。'
+          : '发往第 1 步所选配置' + esc(botConfigLabel(bot)) + '的通知已通过两次真实验证。') + '</p></div></div>' +
+        '<div class="int-done-panel"><div class="int-done-panel-head"><span>' + (skipped ? '验证状态' : '平台自测') + '</span><span class="badge ' + (skipped ? 'warn">未测试' : 'ok">全部通过') + '</span></div><ul class="int-done-list"><li><span>平台自测</span><strong>你已在微信确认收到</strong></li><li><span>你的程序测试</span><strong>' + (skipped ? '已跳过（未验证）' : '服务端收到请求，微信确认收到') + '</strong></li></ul></div>' +
         '<div class="int-done-foot">' +
-        (p.secret ? '<button type="button" class="btn btn-soft" data-int-copy="' + esc(C.buildPushConfig(bot.send_url, p.secret, p.message, pushOptions(p)).text) + '" data-idle-label="复制已通过验证的配置">' + ctx.icon('copy', 15) + '<span>复制已通过验证的配置</span></button>' : '') +
-        '<p class="int-done-note">' + ctx.icon('shield', 15) + '<span>' + (s.intent === 'both' ? '通知发送链路已准备就绪，接下来配置微信回复的接收方式。' : '你只需要发送通知，配置到这里就完成了，不需要设置 Webhook 或读取凭证。') + '</span></p>' +
+        (p.secret ? '<button type="button" class="btn btn-soft" data-int-copy="' + esc(C.buildPushConfig(bot.send_url, p.secret, p.message, pushOptions(p)).text) + '" data-idle-label="' + (skipped ? '复制已保存的配置' : '复制已通过验证的配置') + '">' + ctx.icon('copy', 15) + '<span>' + (skipped ? '复制已保存的配置' : '复制已通过验证的配置') + '</span></button>' : '') +
+        '<p class="int-done-note' + (skipped ? ' is-warn' : '') + '">' + ctx.icon(skipped ? 'warning' : 'shield', 15) + '<span>' + (skipped
+          ? '风险提示：跳过实际测试后，如果推送地址、sendkey 或消息参数填写有误，正式发送时可能收不到消息。建议接入端方便时回到「通知接入」重新测试，或先按第 4 步示例实际调用一次确认。'
+          : (s.intent === 'both' ? '通知发送链路已准备就绪，接下来配置微信回复的接收方式。' : '你只需要发送通知，配置到这里就完成了，不需要设置 Webhook 或读取凭证。')) + '</span></p>' +
         '</div></section>';
       return h;
     }
@@ -457,8 +470,16 @@
       } else if (p.step === 6) {
         var chk = q('#int-source-check'); if (chk) chk.addEventListener('click', checkSource);
         var prep = q('#int-source-retry-prepare'); if (prep) prep.addEventListener('click', enterSource);
-        var sr = q('#int-source-received'); if (sr) sr.addEventListener('click', function () { p.sourceNotReceived = false; p.done = true; s.screen = 'push-done'; render(true); });
+        var sr = q('#int-source-received'); if (sr) sr.addEventListener('click', function () { p.sourceNotReceived = false; p.skippedTest = false; p.done = true; s.screen = 'push-done'; render(true); });
         var sm = q('#int-source-missed'); if (sm) sm.addEventListener('click', function () { p.sourceNotReceived = true; render(false); });
+        var skipCb = q('#int-skip-test'); if (skipCb) skipCb.addEventListener('change', function () {
+          p.skipTest = !!skipCb.checked;
+          render(false);
+          root.setTimeout(function () { var again = q('#int-skip-test'); if (again) again.focus(); }, 0);
+        });
+        var skipBtn = q('#int-skip-confirm'); if (skipBtn) skipBtn.addEventListener('click', function () {
+          p.skippedTest = true; p.sourceNotReceived = false; p.done = true; s.screen = 'push-done'; render(true);
+        });
       }
     }
 

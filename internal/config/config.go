@@ -42,6 +42,10 @@ type Config struct {
 	AuditRetentionDays   int   // 审计日志保留天数（AUDIT_RETENTION_DAYS，默认 0 永久保留）
 }
 
+// buildVersion 是随源码维护并编译进二进制的语义化版本号（大版本=架构调整，中版本=功能升级，小版本=细节调整）。
+// 修改版本号后需要同步打 git tag（例如 v3.6.0），GitHub Actions 会据此发布同版本 Docker 镜像并更新 latest。
+var buildVersion = "3.6.0"
+
 // defaultSetupCodeCharset 是自动生成部署交接码时使用的字符集（去掉了 0/O/1/I 等易混字符）。
 const defaultSetupCodeCharset = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -57,7 +61,7 @@ func Load() (*Config, error) {
 		AppSecretKey:  strings.TrimSpace(os.Getenv("APP_SECRET_KEY")),
 		DevMode:       envBool("DEV_MODE"),
 		WecomAPIBase:  strings.TrimRight(envOr("WECOM_API_BASE", "https://qyapi.weixin.qq.com"), "/"),
-		Version:       envOr("APP_VERSION", "1.0.0"),
+		Version:       buildVersion,
 		PublicBaseURL: strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_BASE_URL")), "/"),
 
 		CaptchaPrefix:  envOr("ESA_CAPTCHA_PREFIX", ""),

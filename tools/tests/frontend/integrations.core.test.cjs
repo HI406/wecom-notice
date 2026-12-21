@@ -60,6 +60,11 @@ test('POST/GET 与 text/markdown/image/textcard 示例及测试请求保持同�
   assert.equal(cardOk.ok, true); assert.equal(cardOk.value.cardBtn, '详情');
   assert.equal(C.validatePushMessage('textcard', { title: '告警', url: 'https://example.com/a', btntxt: '查看详情吧' }).ok, false);
 });
+test('通知接入最后一步允许跳过实际测试并提醒未验证风险', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../../../web/static/integrations.js'), 'utf8');
+  for (const token of ['id="int-skip-test"', 'id="int-skip-confirm"', '我了解风险，跳过测试并完成', '你正在跳过实际测试', 'p.skippedTest = true', '不会撤销已创建的通知密钥']) assert.ok(src.includes(token), '缺少跳过测试标记: ' + token);
+  assert.ok(src.includes('通知发送配置已保存（未测试）') && src.includes('已跳过（未验证）') && src.includes('风险提示：跳过实际测试后'));
+});
 test('发送结果：只有 HTTP 2xx 且 errcode=0 才算企业微信已受理', () => {
   const ok=C.classifySendResult(200,{errcode:0,errmsg:'ok',message_id:42,bot:'sms'}); assert.equal(ok.stage,'accepted'); assert.equal(ok.ok,true); assert.equal(ok.messageId,42);
   assert.equal(C.classifySendResult(200,{errcode:0,message_id:0}).ok,true);

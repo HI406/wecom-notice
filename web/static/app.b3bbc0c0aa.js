@@ -325,6 +325,7 @@
       method: 'POST', msgType: 'text', message: DEFAULT_MESSAGE,
       imageUrl: '', cardTitle: '', cardDesc: '', cardUrl: '', cardBtn: '',
       selfResult: null, selfNotReceived: false, sending: false,
+      skipTest: false, skippedTest: false,
       sourceLoading: false, sourceChecking: false, sourceBaseline: null, sourceError: '',
       sourceChecked: false, sourceEvidence: null, sourceNotReceived: false, done: false };
   }
@@ -575,9 +576,11 @@
         if (p.sourceLoading) h += '<div class="int-inline-status" role="status"><span class="spinner" aria-hidden="true"></span>正在准备服务端检查…</div>';
         else if (p.sourceError) h += '<div class="int-result is-danger" role="alert"><strong>暂时无法完成服务端检查</strong><p>' + esc(p.sourceError) + '</p></div>';
         var ev = p.sourceEvidence;
+        var verifiedSource = false;
         if (ev) {
           var kind = C.classifySourceMessage(ev);
           if (kind.sent) {
+            verifiedSource = true;
             h += '<div class="int-result is-success" role="status"><strong>服务端已收到你的程序发来的测试请求</strong><p>消息编号 #' + esc(ev.id) + ' · ' + esc(ctx.fmtTime(ev.created_at)) + '<br>请求内容：' + esc(String(ev.content || '').slice(0, 120)) + (String(ev.content || '').length > 120 ? '…' : '') + '</p></div>';
             h += '<p class="int-question">手机微信也收到了这条由你自己程序发出的通知吗？</p>';
             if (p.sourceNotReceived) h += '<div class="int-result is-warn" role="alert"><strong>服务端已收到，但手机没看到时</strong><ol class="int-checklist"><li>打开你刚才实际收到测试通知的那个个人微信会话，下拉查看最新消息，确认文字与上面请求内容一致。</li><li>如果消息编号与刚才不同，说明请求到了但内容可能不是这条测试，请检查程序里填的 msg。</li><li>确认程序使用的是第 4 步的推送地址和专用密钥，而不是其它应用的配置。</li><li>修改程序后重新发一条，再回来检查；仍异常请把消息编号交给管理员。</li></ol></div>';
@@ -598,6 +601,11 @@
         if (p.sourceError && !p.sourceLoading) btns += '<button type="button" class="btn btn-primary" id="int-source-retry-prepare">重试准备检查</button>';
         h += '<div class="int-actions int-actions-wrap">'+btns+'</div>';
         if (p.sourceBaseline != null && !p.sourceError) h += '<p class="int-muted int-small">本次只检查进入服务端的新测试请求，不会用平台自测的消息冒充你的程序。</p>';
+        if (!verifiedSource) {
+          h += '<div class="int-skip-box"><label class="int-skip-check" for="int-skip-test"><input type="checkbox" id="int-skip-test"' + (p.skipTest ? ' checked' : '') + '><span><strong>接入端不方便测试？先跳过实际测试</strong><small>勾选后可跳过“用你的程序发送并检查服务端”，直接保存当前配置；不会撤销已创建的通知密钥。</small></span></label>';
+          if (p.skipTest) h += '<div class="int-result is-warn int-skip-warning" role="alert"><strong>你正在跳过实际测试</strong><p>未经测试无法确认推送地址、sendkey 和消息参数是否填写正确；正式发送时可能收不到消息。请自行核对第 4 步配置，或之后回到「通知接入」重新测试。</p></div><div class="int-actions"><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-skip-confirm">我了解风险，跳过测试并完成</button></div>';
+          h += '</div>';
+        }
         h += '</section>'; return h;
       }
       return h;
@@ -657,15 +665,20 @@
     }
     function renderPushDone() {
       var p = s.push, bot = currentPushBot();
+      var skipped = !!p.skippedTest;
       var actions = (s.intent === 'both' ? '<button type="button" class="btn btn-primary btn-sm" id="int-go-receive">下一步：配置接收回复</button>' : '') +
         '<button type="button" class="btn btn-ghost btn-sm" id="int-push-again">再配一个通知</button>';
-      var h = pageHead('通知发送已确认收到', '最后一步，以你和手机实际收到为准。', actions);
+      var h = pageHead(skipped ? '通知发送配置已保存（未测试）' : '通知发送已确认收到', skipped ? '你选择了跳过实际测试，请留意未验证风险。' : '最后一步，以你和手机实际收到为准。', actions);
       h += '<section class="card int-done int-done-wide">' +
-        '<div class="int-done-hero"><div class="int-done-mark" aria-hidden="true">✓</div><div><div class="int-done-eyebrow">配置完成</div><h2 id="int-done-title" tabindex="-1">发送通知已经配通</h2><p class="int-lead">发往第 1 步所选配置' + esc(botConfigLabel(bot)) + '的通知已通过两次真实验证。</p></div></div>' +
-        '<div class="int-done-panel"><div class="int-done-panel-head"><span>平台自测</span><span class="badge ok">全部通过</span></div><ul class="int-done-list"><li><span>平台自测</span><strong>你已在微信确认收到</strong></li><li><span>你的程序测试</span><strong>服务端收到请求，微信确认收到</strong></li></ul></div>' +
+        '<div class="int-done-hero"><div class="int-done-mark' + (skipped ? ' is-warn' : '') + '" aria-hidden="true">' + (skipped ? '!' : '✓') + '</div><div><div class="int-done-eyebrow' + (skipped ? ' is-warn' : '') + '">' + (skipped ? '已保存 · 未测试' : '配置完成') + '</div><h2 id="int-done-title" tabindex="-1">' + (skipped ? '发送通知配置已保存，但尚未测试' : '发送通知已经配通') + '</h2><p class="int-lead">' + (skipped
+          ? '发往第 1 步所选配置' + esc(botConfigLabel(bot)) + '的通知配置和密钥已保留；由于跳过了实际测试，暂时无法确认推送地址、密钥和消息参数是否完全正确。'
+          : '发往第 1 步所选配置' + esc(botConfigLabel(bot)) + '的通知已通过两次真实验证。') + '</p></div></div>' +
+        '<div class="int-done-panel"><div class="int-done-panel-head"><span>' + (skipped ? '验证状态' : '平台自测') + '</span><span class="badge ' + (skipped ? 'warn">未测试' : 'ok">全部通过') + '</span></div><ul class="int-done-list"><li><span>平台自测</span><strong>你已在微信确认收到</strong></li><li><span>你的程序测试</span><strong>' + (skipped ? '已跳过（未验证）' : '服务端收到请求，微信确认收到') + '</strong></li></ul></div>' +
         '<div class="int-done-foot">' +
-        (p.secret ? '<button type="button" class="btn btn-soft" data-int-copy="' + esc(C.buildPushConfig(bot.send_url, p.secret, p.message, pushOptions(p)).text) + '" data-idle-label="复制已通过验证的配置">' + ctx.icon('copy', 15) + '<span>复制已通过验证的配置</span></button>' : '') +
-        '<p class="int-done-note">' + ctx.icon('shield', 15) + '<span>' + (s.intent === 'both' ? '通知发送链路已准备就绪，接下来配置微信回复的接收方式。' : '你只需要发送通知，配置到这里就完成了，不需要设置 Webhook 或读取凭证。') + '</span></p>' +
+        (p.secret ? '<button type="button" class="btn btn-soft" data-int-copy="' + esc(C.buildPushConfig(bot.send_url, p.secret, p.message, pushOptions(p)).text) + '" data-idle-label="' + (skipped ? '复制已保存的配置' : '复制已通过验证的配置') + '">' + ctx.icon('copy', 15) + '<span>' + (skipped ? '复制已保存的配置' : '复制已通过验证的配置') + '</span></button>' : '') +
+        '<p class="int-done-note' + (skipped ? ' is-warn' : '') + '">' + ctx.icon(skipped ? 'warning' : 'shield', 15) + '<span>' + (skipped
+          ? '风险提示：跳过实际测试后，如果推送地址、sendkey 或消息参数填写有误，正式发送时可能收不到消息。建议接入端方便时回到「通知接入」重新测试，或先按第 4 步示例实际调用一次确认。'
+          : (s.intent === 'both' ? '通知发送链路已准备就绪，接下来配置微信回复的接收方式。' : '你只需要发送通知，配置到这里就完成了，不需要设置 Webhook 或读取凭证。')) + '</span></p>' +
         '</div></section>';
       return h;
     }
@@ -762,8 +775,16 @@
       } else if (p.step === 6) {
         var chk = q('#int-source-check'); if (chk) chk.addEventListener('click', checkSource);
         var prep = q('#int-source-retry-prepare'); if (prep) prep.addEventListener('click', enterSource);
-        var sr = q('#int-source-received'); if (sr) sr.addEventListener('click', function () { p.sourceNotReceived = false; p.done = true; s.screen = 'push-done'; render(true); });
+        var sr = q('#int-source-received'); if (sr) sr.addEventListener('click', function () { p.sourceNotReceived = false; p.skippedTest = false; p.done = true; s.screen = 'push-done'; render(true); });
         var sm = q('#int-source-missed'); if (sm) sm.addEventListener('click', function () { p.sourceNotReceived = true; render(false); });
+        var skipCb = q('#int-skip-test'); if (skipCb) skipCb.addEventListener('change', function () {
+          p.skipTest = !!skipCb.checked;
+          render(false);
+          root.setTimeout(function () { var again = q('#int-skip-test'); if (again) again.focus(); }, 0);
+        });
+        var skipBtn = q('#int-skip-confirm'); if (skipBtn) skipBtn.addEventListener('click', function () {
+          p.skippedTest = true; p.sourceNotReceived = false; p.done = true; s.screen = 'push-done'; render(true);
+        });
       }
     }
 
@@ -2204,6 +2225,8 @@
     wizard: { botId: null, step: null, status: null, secret: null },
     integrations: { botId: null, sendkey: null, extraSendKey: null, webhookSecret: null, lastToken: null },
     messages: { direction: '', q: '', from: '', to: '', botId: '', type: '', source: '', hasMedia: false, page: 1, size: 20, items: [], total: 0 },
+    auditFilter: { q: '', actor: '', action: '', from: '', to: '', page: 1, size: 20 },
+    settingsTab: 'appearance',
     sendBotId: null,
     autoReply: { botId: null, testText: '', testMsgType: 'text', mode: 'list', wizard: null },
     modal: null
@@ -5405,15 +5428,22 @@
 
   async function renderUsersPage() {
     var view = viewEl();
-    var usersData, auditData, bots = [], auditTotal = 0;
-    var auditFilter = state.auditFilter || { actor: '', action: '' };
-    var auditQuery = 'size=80' + (auditFilter.actor ? '&actor=' + encodeURIComponent(auditFilter.actor) : '') + (auditFilter.action ? '&action=' + encodeURIComponent(auditFilter.action) : '');
+    var usersData, bots = [];
+    var prevAuditFilter = state.auditFilter || {};
+    var auditFilter = {
+      q: prevAuditFilter.q || '',
+      actor: prevAuditFilter.actor || '',
+      action: prevAuditFilter.action || '',
+      from: prevAuditFilter.from || '',
+      to: prevAuditFilter.to || '',
+      page: prevAuditFilter.page > 0 ? prevAuditFilter.page : 1,
+      size: [20, 50, 100].indexOf(prevAuditFilter.size) >= 0 ? prevAuditFilter.size : 20
+    };
+    state.auditFilter = auditFilter;
     try {
-      var results = await Promise.all([api('/api/admin/users'), api('/api/admin/audit?' + auditQuery), api('/api/admin/bots').catch(function () { return { bots: [] }; })]);
+      var results = await Promise.all([api('/api/admin/users'), api('/api/admin/bots').catch(function () { return { bots: [] }; })]);
       usersData = results[0].users || [];
-      auditData = results[1].logs || [];
-      auditTotal = results[1].total || auditData.length;
-      bots = results[2].bots || [];
+      bots = results[1].bots || [];
     } catch (e) { view.innerHTML = errorHTML(e.message); return; }
     var botNameMap = {};
     bots.forEach(function (b) { botNameMap[String(b.id)] = b.name; });
@@ -5445,38 +5475,122 @@
         '<td class="td-muted td-nowrap">' + (u.last_login_at ? esc(fmtTime(u.last_login_at)) : '从未登录') + '</td>' +
         '<td class="td-nowrap"><div class="flex gap-8 wrap">' + actions + '</div></td></tr>';
     }).join('');
-    var auditRows = auditData.length === 0 ? '<div class="empty-state" style="padding:24px"><p>还没有审计记录。</p></div>' :
-      '<div class="table-wrap"><table><thead><tr><th>时间</th><th>账号</th><th>动作</th><th>详情</th><th>IP</th></tr></thead><tbody>' +
-      auditData.map(function (a) {
-        return '<tr><td class="td-muted td-nowrap">' + esc(fmtShort(a.created_at)) + '</td><td>' + esc(a.actor || '—') + '</td><td class="mono small">' + esc(a.action) + '</td><td>' + esc(a.detail || '—') + '</td><td class="td-muted mono small">' + esc(a.ip || '—') + '</td></tr>';
-      }).join('') + '</tbody></table></div>';
+    var commonAuditActions = ['login_success', 'login_failed', 'logout', 'password_changed', 'setup_completed', 'user_created', 'user_updated', 'user_deleted', 'bot_updated', 'test_message_sent', 'sendkey_created', 'sendkey_deleted', 'keyword_created', 'schedule_created', 'settings_updated', 'ai_settings_updated', 'config_exported', 'config_imported', 'audit_exported'];
+    var actorDatalist = usersData.map(function (u) { return '<option value="' + esc(u.username) + '"></option>'; }).join('');
+    var actionDatalist = commonAuditActions.map(function (a) { return '<option value="' + esc(a) + '"></option>'; }).join('');
 
     view.innerHTML =
       '<div class="page-head"><div><h1>用户管理</h1><p>只有这里授权的账号才能登录。管理员可以配置系统，成员可以推送和查看消息记录。</p></div>' +
       '<div class="page-actions"><button class="btn btn-primary" type="button" id="user-add-btn">' + icon('plus', 16) + '添加账号</button></div></div>' +
       '<div class="card"><div class="table-wrap"><table><thead><tr><th>用户名</th><th>角色</th><th>状态</th><th>两步验证</th><th>可访问机器人</th><th>最近登录</th><th>操作</th></tr></thead><tbody>' + userRows + '</tbody></table></div></div>' +
-      '<div class="card"><div class="card-head"><div><h3 class="card-title">登录与操作审计</h3><p class="card-sub">共 ' + fmtNum(auditTotal) + ' 条记录，可按账号或动作筛选，支持导出 CSV（最多 10000 条）。</p></div><button class="btn btn-ghost btn-sm" type="button" id="audit-refresh">' + icon('refresh', 14) + '刷新</button></div>' +
-      '<div class="copy-row mb-12" style="flex-wrap:wrap"><input class="input" id="audit-actor" placeholder="按账号筛选，例如 admin" value="' + esc(auditFilter.actor || '') + '" style="max-width:200px"><input class="input" id="audit-action" placeholder="按动作筛选，例如 login_failed" value="' + esc(auditFilter.action || '') + '" style="max-width:240px">' +
-      '<button class="btn btn-soft btn-sm" type="button" id="audit-apply">筛选</button><button class="btn btn-ghost btn-sm" type="button" id="audit-export">' + icon('external', 14) + '导出 CSV</button><button class="btn btn-ghost btn-sm" type="button" id="audit-clear">清空筛选</button></div>' +
-      auditRows + '</div>';
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">登录与操作审计</h3><p class="card-sub" id="audit-summary">可按关键词、账号、动作与日期筛选，支持分页浏览与导出 CSV（最多 10000 条）。</p></div>' +
+      '<div class="flex gap-8 wrap"><button class="btn btn-ghost btn-sm" type="button" id="audit-export">' + icon('external', 14) + '导出 CSV</button><button class="btn btn-ghost btn-sm" type="button" id="audit-refresh">' + icon('refresh', 14) + '刷新</button></div></div>' +
+      '<form id="audit-filter" class="filter-bar" role="search">' +
+      '<div class="filter-row filter-row-main"><div class="search-box">' + icon('search', 16).replace('class="icon"', 'class="icon search-icon"') + '<input class="input" id="audit-q" placeholder="搜索详情、账号、动作或 IP…" value="' + esc(auditFilter.q) + '"></div></div>' +
+      '<div class="filter-grid audit-filter-grid">' +
+      '<input class="input" id="audit-actor" list="audit-actor-list" placeholder="账号，例如 admin" value="' + esc(auditFilter.actor) + '" aria-label="按账号筛选">' +
+      '<input class="input" id="audit-action" list="audit-action-list" placeholder="动作，例如 login_failed" value="' + esc(auditFilter.action) + '" aria-label="按动作筛选">' +
+      '<div class="date-range"><input class="input date-input" type="date" id="audit-from" aria-label="开始日期" value="' + esc(auditFilter.from) + '"><span class="muted small">至</span><input class="input date-input" type="date" id="audit-to" aria-label="结束日期" value="' + esc(auditFilter.to) + '"></div>' +
+      '<div class="filter-actions"><button class="btn btn-soft btn-sm" type="submit">' + icon('search', 14) + '查询</button><button class="btn btn-ghost btn-sm" type="button" id="audit-clear">重置</button></div>' +
+      '</div>' +
+      '<datalist id="audit-actor-list">' + actorDatalist + '</datalist><datalist id="audit-action-list">' + actionDatalist + '</datalist>' +
+      '</form>' +
+      '<div id="audit-area">' + loadingHTML() + '</div>' +
+      '<div class="pagination" id="audit-pagination"></div></div>';
 
     document.getElementById('user-add-btn').addEventListener('click', function () { openUserModal(isAdmin, bots); });
-    document.getElementById('audit-refresh').addEventListener('click', function () { renderUsersPage(); });
-    document.getElementById('audit-apply').addEventListener('click', function () {
-      state.auditFilter = { actor: document.getElementById('audit-actor').value.trim(), action: document.getElementById('audit-action').value.trim() };
-      renderUsersPage();
+
+    // 读回审计筛选表单，保证刷新、翻页与导出都使用同一组条件。
+    function readAuditFilters() {
+      auditFilter.q = document.getElementById('audit-q').value.trim();
+      auditFilter.actor = document.getElementById('audit-actor').value.trim();
+      auditFilter.action = document.getElementById('audit-action').value.trim();
+      auditFilter.from = document.getElementById('audit-from').value;
+      auditFilter.to = document.getElementById('audit-to').value;
+    }
+    function buildAuditParams(includePaging) {
+      var params = new URLSearchParams();
+      if (includePaging) {
+        params.set('page', String(auditFilter.page));
+        params.set('size', String(auditFilter.size));
+      }
+      if (auditFilter.q) params.set('q', auditFilter.q);
+      if (auditFilter.actor) params.set('actor', auditFilter.actor);
+      if (auditFilter.action) params.set('action', auditFilter.action);
+      if (auditFilter.from) params.set('from', auditFilter.from);
+      if (auditFilter.to) params.set('to', auditFilter.to);
+      return params.toString();
+    }
+    function auditSizeOptionsHtml() {
+      return [20, 50, 100].map(function (n) {
+        return '<option value="' + n + '"' + (auditFilter.size === n ? ' selected' : '') + '>' + n + ' 条/页</option>';
+      }).join('');
+    }
+    // 只刷新审计列表与分页区，避免翻页/查询时整页重载导致筛选输入丢失。
+    async function loadAudit(silent) {
+      var area = document.getElementById('audit-area');
+      var pag = document.getElementById('audit-pagination');
+      if (!area || !pag) return;
+      if (!silent) area.innerHTML = loadingHTML();
+      try {
+        var data = await api('/api/admin/audit?' + buildAuditParams(true));
+        var logs = data.logs || [];
+        var total = data.total || 0;
+        if (data.size) auditFilter.size = data.size;
+        var pages = Math.max(1, Math.ceil(total / auditFilter.size));
+        if (auditFilter.page > pages) { auditFilter.page = pages; return loadAudit(silent); }
+        var summary = document.getElementById('audit-summary');
+        if (summary) summary.textContent = '共 ' + fmtNum(total) + ' 条记录' + (total ? '，当前第 ' + auditFilter.page + ' / ' + pages + ' 页' : '') + '；可按关键词、账号、动作与日期筛选，支持导出 CSV（最多 10000 条）。';
+        if (logs.length === 0) {
+          area.innerHTML = '<div class="empty-state"><div class="empty-icon">' + icon('inbox', 22) + '</div><h3>没有找到审计记录</h3><p>换个关键词、账号、动作或日期再试试。</p></div>';
+        } else {
+          area.innerHTML = '<div class="table-wrap"><table><thead><tr><th>时间</th><th>账号</th><th>动作</th><th>详情</th><th>IP</th></tr></thead><tbody>' +
+            logs.map(function (a) {
+              return '<tr><td class="td-muted td-nowrap">' + esc(fmtShort(a.created_at)) + '</td><td>' + esc(a.actor || '—') + '</td><td class="mono small">' + esc(a.action) + '</td><td>' + esc(a.detail || '—') + '</td><td class="td-muted mono small">' + esc(a.ip || '—') + '</td></tr>';
+            }).join('') + '</tbody></table></div>';
+        }
+        pag.innerHTML = '<div class="pagination-info"><span>共 ' + fmtNum(total) + ' 条 · 第 ' + auditFilter.page + ' / ' + pages + ' 页</span>' +
+          '<label class="pagination-size">每页 <select class="select" id="audit-size" aria-label="每页条数">' + auditSizeOptionsHtml() + '</select></label></div>' +
+          '<div class="pagination-btns"><button class="btn btn-ghost btn-sm" type="button" id="audit-prev"' + (auditFilter.page <= 1 ? ' disabled' : '') + '>' + icon('arrowLeft', 14) + '上一页</button>' +
+          '<button class="btn btn-ghost btn-sm" type="button" id="audit-next"' + (auditFilter.page >= pages ? ' disabled' : '') + '>下一页' + icon('arrowRight', 14) + '</button></div>';
+        var prevBtn = document.getElementById('audit-prev');
+        var nextBtn = document.getElementById('audit-next');
+        if (prevBtn) prevBtn.addEventListener('click', function () { if (auditFilter.page > 1) { auditFilter.page -= 1; loadAudit(); } });
+        if (nextBtn) nextBtn.addEventListener('click', function () { if (auditFilter.page < pages) { auditFilter.page += 1; loadAudit(); } });
+        var sizeEl = document.getElementById('audit-size');
+        if (sizeEl) sizeEl.addEventListener('change', function () {
+          auditFilter.size = parseInt(sizeEl.value, 10) || 20;
+          auditFilter.page = 1;
+          loadAudit();
+        });
+      } catch (e) {
+        area.innerHTML = errorHTML(e.message);
+        pag.innerHTML = '';
+      }
+    }
+    document.getElementById('audit-filter').addEventListener('submit', function (e) {
+      e.preventDefault();
+      readAuditFilters();
+      auditFilter.page = 1;
+      loadAudit();
     });
     document.getElementById('audit-clear').addEventListener('click', function () {
-      state.auditFilter = { actor: '', action: '' };
-      renderUsersPage();
+      auditFilter.q = ''; auditFilter.actor = ''; auditFilter.action = ''; auditFilter.from = ''; auditFilter.to = '';
+      auditFilter.page = 1;
+      document.getElementById('audit-q').value = '';
+      document.getElementById('audit-actor').value = '';
+      document.getElementById('audit-action').value = '';
+      document.getElementById('audit-from').value = '';
+      document.getElementById('audit-to').value = '';
+      loadAudit();
     });
+    document.getElementById('audit-refresh').addEventListener('click', function () { readAuditFilters(); loadAudit(true); });
     document.getElementById('audit-export').addEventListener('click', function () {
-      var f = { actor: document.getElementById('audit-actor').value.trim(), action: document.getElementById('audit-action').value.trim() };
-      var q = [];
-      if (f.actor) q.push('actor=' + encodeURIComponent(f.actor));
-      if (f.action) q.push('action=' + encodeURIComponent(f.action));
-      window.location.href = '/api/admin/audit/export' + (q.length ? '?' + q.join('&') : '');
+      readAuditFilters();
+      var qs = buildAuditParams(false);
+      window.location.href = '/api/admin/audit/export' + (qs ? '?' + qs : '');
     });
+    loadAudit();
     var map = {};
     usersData.forEach(function (u) { map[String(u.id)] = u; });
     view.querySelectorAll('[data-reset]').forEach(function (b) {
@@ -5607,23 +5721,31 @@
           '<td>' + (sess.current ? '<span class="badge ok">当前会话</span>' : '<button class="btn btn-danger btn-sm" type="button" data-kick-session="' + esc(sess.id) + '" data-kick-user="' + esc(sess.username) + '">踢下线</button>') + '</td></tr>';
       }).join('') + '</tbody></table></div>';
 
-    view.innerHTML =
-      '<div class="page-head"><div><h1>系统设置</h1><p>登录人机验证、服务器 IP、登录密码与 AI 辅助都在这里管理。</p></div></div>' +
-      '<div class="card"><div class="card-head"><div><h3 class="card-title">外观与配色</h3><p class="card-sub">选择预设配色，或自定义主色与渐变辅助色。设置保存在当前浏览器里，登录页会同步使用。</p></div>' +
+    var SETTINGS_TABS = [
+      { id: 'appearance', icon: 'palette', title: '外观与配色', desc: '选择预设配色或自定义主色与渐变辅助色，设置保存在当前浏览器并同步到登录页。' },
+      { id: 'security', icon: 'key', title: '登录与验证', desc: '登录人机验证、两步验证与当前账号密码。' },
+      { id: 'sessions', icon: 'shield', title: '登录会话', desc: '查看当前有效登录会话，并将可疑设备踢下线。' },
+      { id: 'ai', icon: 'wizard', title: 'AI 辅助', desc: '配置 OpenAI 兼容接口、调用上限并查看最近用量。' },
+      { id: 'storage', icon: 'monitor', title: '服务器与存储', desc: '企业可信 IP、媒体文件清理与消息保留策略。' },
+      { id: 'backup', icon: 'lock', title: '备份与迁移', desc: '加密导出与导入机器人、规则与系统设置。' },
+      { id: 'about', icon: 'info', title: '关于', desc: '程序版本、站点地址、运行模式与开源仓库。' }
+    ];
+    var savedTab = state.settingsTab || 'appearance';
+    var activeTab = SETTINGS_TABS.some(function (t) { return t.id === savedTab; }) ? savedTab : 'appearance';
+    state.settingsTab = activeTab;
+
+    var appearanceCard = '<div class="card"><div class="card-head"><div><h3 class="card-title">外观与配色</h3><p class="card-sub">选择预设配色，或自定义主色与渐变辅助色。设置保存在当前浏览器里，登录页会同步使用。</p></div>' +
       '<button class="btn btn-soft btn-sm" type="button" data-open-theme>' + icon('palette', 15) + '打开外观与配色</button></div>' +
-      '<div class="theme-preview"><span class="theme-preview-strip" aria-hidden="true"></span><button class="btn btn-primary btn-sm" type="button" tabindex="-1">主按钮预览</button><span class="badge accent">标签</span></div></div>' +
-      (cfg.dev_mode ? '<div class="callout warn mb-16">' + icon('warning', 17) + '<div><strong>DEV_MODE 已开启。</strong> 这是给本地开发测试用的，会跳过真实人机验证并开放回调模拟器。生产环境请务必在 .env 中移除或设为 0，然后重启容器。</div></div>' : '') +
-      aiHTML +
-      '<div class="card"><div class="card-head"><div><h3 class="card-title">登录人机验证（阿里云 ESA AI 验证码）</h3><p class="card-sub">登录页会加载「一点即过」验证码；身份标和场景 ID 可在 ESA 控制台「AI 验证码」配置页找到。保存后下次打开登录页生效。</p></div></div>' +
+      '<div class="theme-preview"><span class="theme-preview-strip" aria-hidden="true"></span><button class="btn btn-primary btn-sm" type="button" tabindex="-1">主按钮预览</button><span class="badge accent">标签</span></div></div>';
+    var captchaCard = '<div class="card"><div class="card-head"><div><h3 class="card-title">登录人机验证（阿里云 ESA AI 验证码）</h3><p class="card-sub">登录页会加载「一点即过」验证码；身份标和场景 ID 可在 ESA 控制台「AI 验证码」配置页找到。保存后下次打开登录页生效。</p></div></div>' +
       '<div class="field"><label>是否启用 ESA AI 验证</label><label class="switch"><input type="checkbox" id="set-captcha-enabled"' + (cfg.captcha_enabled !== false ? ' checked' : '') + '><span class="switch-track"></span><span>启用登录人机验证（推荐生产环境开启）</span></label></div>' +
       '<div class="callout warn mb-12" id="set-captcha-off-hint"' + (cfg.captcha_enabled === false ? '' : ' hidden') + '>' + icon('warning', 17) + '<div><strong>人机验证已关闭。</strong> 登录页当前不要求阿里云 ESA 验证，自动化测试工具可以直接用账号密码登录；此开关只有已登录管理员能在后台修改，关闭期间仍保留密码校验与登录失败限流。仅建议测试期间关闭，正式上线前请重新开启。</div></div>' +
       '<div class="form-grid"><div class="field"><label for="set-prefix">身份标 prefix</label><input class="input mono" id="set-prefix" value="' + esc(cfg.captcha_prefix || '') + '" placeholder="例如 esa-xxxxxxxx"></div>' +
       '<div class="field"><label for="set-scene">场景 ID</label><input class="input mono" id="set-scene" value="' + esc(cfg.captcha_scene_id || '') + '" placeholder="例如 xxxxxxxx"></div></div>' +
       '<div class="field" style="max-width:220px"><label for="set-region">地域</label><select class="select" id="set-region"><option value="cn"' + (cfg.captcha_region === 'cn' ? ' selected' : '') + '>中国内地（cn）</option><option value="sgp"' + (cfg.captcha_region === 'sgp' ? ' selected' : '') + '>新加坡（sgp）</option></select></div>' +
       '<div class="callout">' + icon('info', 17) + '<div>ESA 规则里「需验签的接口」要填 <span class="mono">' + esc((cfg.base_url || '').replace(/^https?:\/\//, '')) + '/login</span>，请求方法选 POST，并开启「拦截空 Token 请求」。登录页面地址是 <span class="mono">/signin</span>，故意不和 <span class="mono">/login</span> 相同，避免页面本身被拦截。</div></div>' +
-      '<div class="form-actions mt-16"><button class="btn btn-primary" type="button" id="set-save-captcha">保存验证码配置</button></div></div>' +
-
-      '<div class="card" id="totp-card"><div class="card-head"><div><h3 class="card-title">两步验证（TOTP 动态验证码）</h3><p class="card-sub">开启后，登录时除账号密码外还需输入身份验证器（Google Authenticator、Microsoft Authenticator 等）生成的 6 位动态码，并提供 10 个一次性恢复码。</p></div><div>' + (cfg.totp_enabled ? '<span class="badge ok">已开启</span>' : '<span class="badge">未开启</span>') + '</div></div>' +
+      '<div class="form-actions mt-16"><button class="btn btn-primary" type="button" id="set-save-captcha">保存验证码配置</button></div></div>';
+    var totpCard = '<div class="card" id="totp-card"><div class="card-head"><div><h3 class="card-title">两步验证（TOTP 动态验证码）</h3><p class="card-sub">开启后，登录时除账号密码外还需输入身份验证器（Google Authenticator、Microsoft Authenticator 等）生成的 6 位动态码，并提供 10 个一次性恢复码。</p></div><div>' + (cfg.totp_enabled ? '<span class="badge ok">已开启</span>' : '<span class="badge">未开启</span>') + '</div></div>' +
       (cfg.totp_enabled
         ? '<p class="hint">开启时间：' + esc(cfg.totp_enabled_at ? fmtTime(cfg.totp_enabled_at) : '—') + '。如需更换验证器，请先关闭后重新开启。</p>' +
           '<div class="form-grid"><div class="field"><label for="totp-pass">当前密码</label><input class="input" id="totp-pass" type="password" autocomplete="current-password"></div>' +
@@ -5633,22 +5755,25 @@
       (state.totpRecoveryCodes && state.totpRecoveryCodes.length
         ? '<div class="secret-box"><div class="secret-label"><span>一次性恢复码（请立即妥善保存；每个只能使用一次）</span><div class="flex gap-8"><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(state.totpRecoveryCodes.join('\n')) + '">' + icon('copy', 13) + '复制全部</button><button class="btn btn-ghost btn-sm" type="button" id="totp-clear-codes">我已保存，关闭显示</button></div></div><div class="secret-value">' + esc(state.totpRecoveryCodes.join('    ')) + '</div></div>'
         : '') +
-      '<div id="totp-action-result" class="mt-12"></div></div>' +
-
-      '<div class="card"><div class="card-head"><div><h3 class="card-title">服务器公网 IP</h3><p class="card-sub">用于提示你加入企业微信应用的「企业可信 IP」。</p></div></div>' +
-      '<div class="field"><label for="set-ip">公网 IP</label><div class="copy-row"><input class="input mono" id="set-ip" value="' + esc(cfg.server_public_ip || '') + '" placeholder="例如 1.2.3.4"><button class="btn btn-ghost" type="button" id="set-detect-ip">' + icon('refresh', 15) + '自动探测</button><button class="btn btn-primary" type="button" id="set-save-ip">保存 IP</button></div></div></div>' +
-
-      (storage ? '<div class="card"><div class="card-head"><div><h3 class="card-title">媒体存储治理</h3><p class="card-sub">图片、语音、视频与文件保存在服务器媒体目录；可手动清理指定天数前的媒体并回收无引用文件（消息文本仍保留）。</p></div></div>' +
-        '<div class="detail-grid"><div class="detail-label">磁盘占用</div><div class="detail-value">' + fmtBytes(storage.disk_bytes || 0) + '（' + (storage.disk_files || 0) + ' 个文件）</div>' +
-        '<div class="detail-label">媒体记录</div><div class="detail-value">' + (storage.record_count || 0) + ' 条 · ' + fmtBytes(storage.record_bytes || 0) + '</div>' +
-        '<div class="detail-label">单文件上限</div><div class="detail-value">图片 ' + fmtBytes(storage.max_image_bytes || 0) + ' · 语音/视频/文件 ' + fmtBytes(storage.max_file_bytes || 0) + '</div>' +
-        '<div class="detail-label">容量 / 保留策略</div><div class="detail-value">' + ((storage.storage_max_mb || 0) > 0 ? storage.storage_max_mb + ' MB 上限' : '不限制容量') + ' · ' + ((storage.retention_days || 0) > 0 ? '自动保留 ' + storage.retention_days + ' 天' : '永久保留') + '</div></div>' +
-        '<div class="field" style="max-width:420px;margin-top:12px"><label for="set-media-days">清理多少天前的媒体</label><div class="copy-row"><input class="input" id="set-media-days" type="number" min="1" max="3650" value="' + (storage.retention_days || 30) + '"><button class="btn btn-soft" type="button" id="set-media-cleanup">' + icon('trash', 15) + '立即清理</button></div></div></div>' : '') +
-
-      '<div class="card"><div class="card-head"><div><h3 class="card-title">消息保留与清理</h3><p class="card-sub">手动清理指定天数前的消息记录及关联媒体、定时任务执行记录；删除后不可恢复。自动保留期由环境变量 MESSAGE_RETENTION_DAYS / AUDIT_RETENTION_DAYS 控制（当前：消息 ' + ((cfg.message_retention_days || 0) > 0 ? cfg.message_retention_days + ' 天' : '永久保留') + '，审计 ' + ((cfg.audit_retention_days || 0) > 0 ? cfg.audit_retention_days + ' 天' : '永久保留') + '）。</p></div></div>' +
-      '<div class="field" style="max-width:440px"><label for="set-msg-days">清理多少天前的消息</label><div class="copy-row"><input class="input" id="set-msg-days" type="number" min="1" max="3650" value="' + (cfg.message_retention_days || 90) + '"><button class="btn btn-danger" type="button" id="set-msg-cleanup">' + icon('trash', 15) + '立即清理消息</button></div></div></div>' +
-
-      '<div class="card"><div class="card-head"><div><h3 class="card-title">配置备份与迁移（加密导出 / 导入）</h3><p class="card-sub">导出文件包含机器人凭据、回调凭据、webhook 密钥、关键词规则、推送令牌哈希、定时发送计划、API Token、AI 非敏感设置与规则 AI 配置（均不包含 AI API Key）以及系统设置；不包含登录账号、消息记录和媒体文件。文件由导出密码加密，请妥善保管密码。</p></div></div>' +
+      '<div id="totp-action-result" class="mt-12"></div></div>';
+    var passwordCard = '<div class="card"><div class="card-head"><div><h3 class="card-title">修改我的密码</h3><p class="card-sub">修改成功后，你在其他设备上的登录会话会全部失效。</p></div></div>' +
+      '<div class="form-grid"><div class="field"><label for="set-cur-pass">当前密码</label><input class="input" id="set-cur-pass" type="password" autocomplete="current-password"></div>' +
+      '<div class="field"><label for="set-new-pass">新密码</label><input class="input" id="set-new-pass" type="password" autocomplete="new-password" placeholder="至少 10 位，包含两类字符"></div></div>' +
+      '<div class="field" style="max-width:360px"><label for="set-new-pass2">确认新密码</label><input class="input" id="set-new-pass2" type="password" autocomplete="new-password"></div>' +
+      '<div id="set-pass-msg" class="form-error" role="alert"><span id="set-pass-msg-text"></span></div>' +
+      '<div class="form-actions"><button class="btn btn-primary" type="button" id="set-change-pass">修改密码</button></div></div>';
+    var sessionsCard = '<div class="card"><div class="card-head"><div><h3 class="card-title">登录会话管理</h3><p class="card-sub">如果怀疑账号在其它设备登录，可以在这里把可疑会话踢下线；当前正在使用的会话不能在这里踢出。</p></div><button class="btn btn-ghost btn-sm" type="button" id="set-refresh-sessions">' + icon('refresh', 14) + '刷新</button></div>' + sessionsHTML + '</div>';
+    var ipCard = '<div class="card"><div class="card-head"><div><h3 class="card-title">服务器公网 IP</h3><p class="card-sub">用于提示你加入企业微信应用的「企业可信 IP」。</p></div></div>' +
+      '<div class="field"><label for="set-ip">公网 IP</label><div class="copy-row"><input class="input mono" id="set-ip" value="' + esc(cfg.server_public_ip || '') + '" placeholder="例如 1.2.3.4"><button class="btn btn-ghost" type="button" id="set-detect-ip">' + icon('refresh', 15) + '自动探测</button><button class="btn btn-primary" type="button" id="set-save-ip">保存 IP</button></div></div></div>';
+    var mediaCard = storage ? '<div class="card"><div class="card-head"><div><h3 class="card-title">媒体存储治理</h3><p class="card-sub">图片、语音、视频与文件保存在服务器媒体目录；可手动清理指定天数前的媒体并回收无引用文件（消息文本仍保留）。</p></div></div>' +
+      '<div class="detail-grid"><div class="detail-label">磁盘占用</div><div class="detail-value">' + fmtBytes(storage.disk_bytes || 0) + '（' + (storage.disk_files || 0) + ' 个文件）</div>' +
+      '<div class="detail-label">媒体记录</div><div class="detail-value">' + (storage.record_count || 0) + ' 条 · ' + fmtBytes(storage.record_bytes || 0) + '</div>' +
+      '<div class="detail-label">单文件上限</div><div class="detail-value">图片 ' + fmtBytes(storage.max_image_bytes || 0) + ' · 语音/视频/文件 ' + fmtBytes(storage.max_file_bytes || 0) + '</div>' +
+      '<div class="detail-label">容量 / 保留策略</div><div class="detail-value">' + ((storage.storage_max_mb || 0) > 0 ? storage.storage_max_mb + ' MB 上限' : '不限制容量') + ' · ' + ((storage.retention_days || 0) > 0 ? '自动保留 ' + storage.retention_days + ' 天' : '永久保留') + '</div></div>' +
+      '<div class="field" style="max-width:420px;margin-top:12px"><label for="set-media-days">清理多少天前的媒体</label><div class="copy-row"><input class="input" id="set-media-days" type="number" min="1" max="3650" value="' + (storage.retention_days || 30) + '"><button class="btn btn-soft" type="button" id="set-media-cleanup">' + icon('trash', 15) + '立即清理</button></div></div></div>' : '';
+    var msgCleanupCard = '<div class="card"><div class="card-head"><div><h3 class="card-title">消息保留与清理</h3><p class="card-sub">手动清理指定天数前的消息记录及关联媒体、定时任务执行记录；删除后不可恢复。自动保留期由环境变量 MESSAGE_RETENTION_DAYS / AUDIT_RETENTION_DAYS 控制（当前：消息 ' + ((cfg.message_retention_days || 0) > 0 ? cfg.message_retention_days + ' 天' : '永久保留') + '，审计 ' + ((cfg.audit_retention_days || 0) > 0 ? cfg.audit_retention_days + ' 天' : '永久保留') + '）。</p></div></div>' +
+      '<div class="field" style="max-width:440px"><label for="set-msg-days">清理多少天前的消息</label><div class="copy-row"><input class="input" id="set-msg-days" type="number" min="1" max="3650" value="' + (cfg.message_retention_days || 90) + '"><button class="btn btn-danger" type="button" id="set-msg-cleanup">' + icon('trash', 15) + '立即清理消息</button></div></div></div>';
+    var backupCard = '<div class="card"><div class="card-head"><div><h3 class="card-title">配置备份与迁移（加密导出 / 导入）</h3><p class="card-sub">导出文件包含机器人凭据、回调凭据、webhook 密钥、关键词规则、推送令牌哈希、定时发送计划、API Token、AI 非敏感设置与规则 AI 配置（均不包含 AI API Key）以及系统设置；不包含登录账号、消息记录和媒体文件。文件由导出密码加密，请妥善保管密码。</p></div></div>' +
       '<div class="form-grid"><div class="field"><label for="set-export-pass">设置导出密码</label><input class="input" id="set-export-pass" type="password" autocomplete="new-password" placeholder="至少 8 位，导入时需要输入相同密码"></div>' +
       '<div class="field"><label for="set-export-pass2">再次输入导出密码</label><input class="input" id="set-export-pass2" type="password" autocomplete="new-password" placeholder="请再次输入相同的导出密码"></div></div>' +
       '<div class="form-actions"><button class="btn btn-primary" type="button" id="set-export-btn">' + icon('lock', 15) + '导出加密配置</button></div>' +
@@ -5659,22 +5784,64 @@
       '<select class="select" id="set-import-mode" style="max-width:240px"><option value="merge">合并模式（推荐）</option><option value="overwrite">覆盖模式（停用导出外机器人）</option></select>' +
       '<button class="btn btn-primary" type="button" id="set-import-apply" disabled>确认导入</button></div>' +
       '<p class="hint">合并模式：导出文件里的机器人按推送路径新增、恢复或覆盖，未出现在文件里的现有机器人保持不动。覆盖模式：导入后会停用所有不在导出文件里的现有机器人。</p>' +
-      '<div id="set-import-preview-box" class="mt-12"></div></div>' +
-
-      '<div class="card"><div class="card-head"><div><h3 class="card-title">登录会话管理</h3><p class="card-sub">如果怀疑账号在其它设备登录，可以在这里把可疑会话踢下线；当前正在使用的会话不能在这里踢出。</p></div><button class="btn btn-ghost btn-sm" type="button" id="set-refresh-sessions">' + icon('refresh', 14) + '刷新</button></div>' + sessionsHTML + '</div>' +
-
-      '<div class="card"><div class="card-head"><div><h3 class="card-title">修改我的密码</h3><p class="card-sub">修改成功后，你在其他设备上的登录会话会全部失效。</p></div></div>' +
-      '<div class="form-grid"><div class="field"><label for="set-cur-pass">当前密码</label><input class="input" id="set-cur-pass" type="password" autocomplete="current-password"></div>' +
-      '<div class="field"><label for="set-new-pass">新密码</label><input class="input" id="set-new-pass" type="password" autocomplete="new-password" placeholder="至少 10 位，包含两类字符"></div></div>' +
-      '<div class="field" style="max-width:360px"><label for="set-new-pass2">确认新密码</label><input class="input" id="set-new-pass2" type="password" autocomplete="new-password"></div>' +
-      '<div id="set-pass-msg" class="form-error" role="alert"><span id="set-pass-msg-text"></span></div>' +
-      '<div class="form-actions"><button class="btn btn-primary" type="button" id="set-change-pass">修改密码</button></div></div>' +
-
-      '<div class="card"><div class="card-head"><div><h3 class="card-title">关于</h3></div></div>' +
-      '<div class="detail-grid"><div class="detail-label">版本</div><div class="detail-value mono">' + esc(cfg.version || '—') + '</div>' +
+      '<div id="set-import-preview-box" class="mt-12"></div></div>';
+    var versionLabel = String(cfg.version || '—').replace(/^v/i, '');
+    var aboutCard = '<div class="card"><div class="card-head"><div><h3 class="card-title">关于</h3><p class="card-sub">版本号随源码与镜像内置，latest 始终指向最新构建；版本号用于区分细节调整、功能升级与架构调整。</p></div></div>' +
+      '<div class="detail-grid"><div class="detail-label">版本</div><div class="detail-value"><span class="badge accent mono">v' + esc(versionLabel) + '</span></div>' +
+      '<div class="detail-label">镜像标签</div><div class="detail-value mono">latest / v' + esc(versionLabel) + '</div>' +
       '<div class="detail-label">当前站点</div><div class="detail-value mono">' + esc(cfg.base_url || '—') + '</div>' +
       '<div class="detail-label">运行模式</div><div class="detail-value">' + (cfg.dev_mode ? '开发测试（DEV_MODE=1）' : '生产') + '</div>' +
       '<div class="detail-label">开源仓库</div><div class="detail-value"><a class="about-repo-link" href="https://github.com/HI406/wecom-notice" target="_blank" rel="noopener noreferrer">' + icon('github', 16) + '<span>github.com/HI406/wecom-notice</span>' + icon('external', 14) + '</a></div></div></div>';
+
+    var settingsPanelContent = {
+      appearance: appearanceCard,
+      security: captchaCard + totpCard + passwordCard,
+      sessions: sessionsCard,
+      ai: aiHTML,
+      storage: ipCard + mediaCard + msgCleanupCard,
+      backup: backupCard,
+      about: aboutCard
+    };
+    function settingsPanelHtml(tab) {
+      return '<div class="settings-panel" data-settings-panel="' + tab.id + '"' + (tab.id === activeTab ? '' : ' hidden') + '>' +
+        '<div class="settings-panel-head"><span class="settings-panel-icon">' + icon(tab.icon, 18) + '</span><div><h2>' + esc(tab.title) + '</h2><p>' + esc(tab.desc) + '</p></div></div>' +
+        (settingsPanelContent[tab.id] || '') +
+        '</div>';
+    }
+    var settingsNavHtml = '<div class="page-head settings-page-head"><div><h1>系统设置</h1><p>按分类管理外观、登录安全、AI、存储与备份等设置；点击左侧分类，只显示对应设置。</p></div></div>' +
+      '<div class="card settings-nav-card"><div class="card-head"><div><h3 class="card-title">设置分类</h3><p class="card-sub">选择分类查看对应设置。</p></div></div>' +
+      '<nav class="int-progress settings-nav" aria-label="设置分类">' +
+      SETTINGS_TABS.map(function (t) {
+        var active = t.id === activeTab;
+        return '<div class="int-progress-step' + (active ? ' is-current' : '') + '" data-settings-step="' + t.id + '"><button type="button" class="int-progress-btn" data-settings-tab="' + t.id + '"' + (active ? ' aria-current="page"' : '') + '><span class="int-progress-num" aria-hidden="true">' + icon(t.icon, 14) + '</span><span class="int-progress-label">' + esc(t.title) + '</span><span class="settings-nav-arrow" aria-hidden="true">' + icon('arrowRight', 13) + '</span></button></div>';
+      }).join('') +
+      '</nav><p class="settings-nav-note">' + icon('info', 14) + '<span>保存后会自动刷新当前分类；主题配色仅保存在当前浏览器。</span></p></div>';
+    var devModeCallout = cfg.dev_mode ? '<div class="callout warn settings-dev-warning">' + icon('warning', 17) + '<div><strong>DEV_MODE 已开启。</strong> 这是给本地开发测试用的，会跳过真实人机验证并开放回调模拟器。生产环境请务必在 .env 中移除或设为 0，然后重启容器。</div></div>' : '';
+
+    view.innerHTML = '<div class="settings-layout"><div class="settings-side">' + settingsNavHtml + '</div>' +
+      '<div class="settings-main" id="settings-main">' + devModeCallout + SETTINGS_TABS.map(settingsPanelHtml).join('') + '</div></div>';
+
+    // 分类切换：沿用向导步骤条外观，只显示当前分类对应卡片。
+    function activateSettingsTab(id, scrollToPanel) {
+      if (!SETTINGS_TABS.some(function (t) { return t.id === id; })) id = 'appearance';
+      state.settingsTab = id;
+      view.querySelectorAll('[data-settings-tab]').forEach(function (btn) {
+        var on = btn.getAttribute('data-settings-tab') === id;
+        var step = btn.closest ? btn.closest('.int-progress-step') : null;
+        if (step) step.classList.toggle('is-current', on);
+        if (on) btn.setAttribute('aria-current', 'page'); else btn.removeAttribute('aria-current');
+      });
+      view.querySelectorAll('[data-settings-panel]').forEach(function (panel) {
+        panel.hidden = panel.getAttribute('data-settings-panel') !== id;
+      });
+      if (scrollToPanel && window.matchMedia('(max-width: 1100px)').matches) {
+        var main = document.getElementById('settings-main');
+        if (main) main.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+    view.querySelectorAll('[data-settings-tab]').forEach(function (btn) {
+      btn.addEventListener('click', function () { activateSettingsTab(btn.getAttribute('data-settings-tab'), true); });
+    });
 
     var capToggle = document.getElementById('set-captcha-enabled');
     var capOffHint = document.getElementById('set-captcha-off-hint');

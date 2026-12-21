@@ -145,12 +145,13 @@ func (s *Store) ListAllUserBotAccess() (map[int64][]int64, error) {
 
 // AuditFilter 是审计日志查询的过滤与分页条件。
 type AuditFilter struct {
-	Actor  string // 操作者（模糊匹配）
-	Action string // 动作（模糊匹配）
-	From   string // RFC3339 起始时间（含）
-	To     string // RFC3339 结束时间（含）
-	Page   int
-	Size   int
+	Keyword string // 关键词（在操作者、动作、详情、IP 中模糊匹配）
+	Actor   string // 操作者（模糊匹配）
+	Action  string // 动作（模糊匹配）
+	From    string // RFC3339 起始时间（含）
+	To      string // RFC3339 结束时间（含）
+	Page    int
+	Size    int
 }
 
 // ListAuditFiltered 按过滤条件分页查询审计日志并返回总数。
@@ -160,6 +161,11 @@ type AuditFilter struct {
 func (s *Store) ListAuditFiltered(f AuditFilter) ([]AuditLog, int, error) {
 	where := []string{"1=1"}
 	args := make([]any, 0)
+	if k := strings.TrimSpace(f.Keyword); k != "" {
+		like := "%" + k + "%"
+		where = append(where, "(actor LIKE ? OR action LIKE ? OR detail LIKE ? OR ip LIKE ?)")
+		args = append(args, like, like, like, like)
+	}
 	if a := strings.TrimSpace(f.Actor); a != "" {
 		where = append(where, "actor LIKE ?")
 		args = append(args, "%"+a+"%")

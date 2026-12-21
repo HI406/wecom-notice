@@ -1130,12 +1130,13 @@ func (s *Server) handleAuditList(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	filter := store.AuditFilter{
-		Actor:  strings.TrimSpace(q.Get("actor")),
-		Action: strings.TrimSpace(q.Get("action")),
-		From:   parseDateBound(q.Get("from"), false),
-		To:     parseDateBound(q.Get("to"), true),
-		Page:   page,
-		Size:   size,
+		Keyword: strings.TrimSpace(q.Get("q")),
+		Actor:   strings.TrimSpace(q.Get("actor")),
+		Action:  strings.TrimSpace(q.Get("action")),
+		From:    parseDateBound(q.Get("from"), false),
+		To:      parseDateBound(q.Get("to"), true),
+		Page:    page,
+		Size:    size,
 	}
 	if filter.Page < 1 {
 		filter.Page = 1

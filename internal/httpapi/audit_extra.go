@@ -19,10 +19,11 @@ import (
 func buildAuditFilter(r *http.Request) store.AuditFilter {
 	q := r.URL.Query()
 	return store.AuditFilter{
-		Actor:  strings.TrimSpace(q.Get("actor")),
-		Action: strings.TrimSpace(q.Get("action")),
-		From:   parseDateBound(q.Get("from"), false),
-		To:     parseDateBound(q.Get("to"), true),
+		Keyword: strings.TrimSpace(q.Get("q")),
+		Actor:   strings.TrimSpace(q.Get("actor")),
+		Action:  strings.TrimSpace(q.Get("action")),
+		From:    parseDateBound(q.Get("from"), false),
+		To:      parseDateBound(q.Get("to"), true),
 	}
 }
 
