@@ -90,6 +90,7 @@
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.3"/>',
     arrowRight: '<path d="M4 12h16M14 6l6 6-6 6"/>',
     arrowLeft: '<path d="M20 12H4M10 6l-6 6 6 6"/>',
+    chevronDown: '<path d="m6 9 6 6 6-6"/>',
     refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/><path d="M10 11v5M14 11v5"/>',
@@ -264,6 +265,351 @@
     });
   }
 
+  /* ---------------- 账号快捷操作（左下角用户菜单） ---------------- */
+
+  // 同步左下角账号菜单里的两步验证状态文字与徽标。
+  // 参数：enabled 为是否已开启两步验证。
+  // 返回值：无。
+  function updateUserMenuTotpState(enabled) {
+    if (state.user) state.user.totp_enabled = !!enabled;
+    var item = document.getElementById('user-menu-totp');
+    if (!item) return;
+    var badgeEl = item.querySelector('.badge');
+    if (badgeEl) {
+      badgeEl.className = 'badge' + (enabled ? ' ok' : '');
+      badgeEl.textContent = enabled ? '已开启' : '未开启';
+    }
+  }
+
+  // 生成带显示/隐藏切换按钮的密码输入框 HTML。
+  // 参数：id 为输入框与切换按钮关联 ID；label 为标签；placeholder 为占位提示；autocomplete 为浏览器自动填充类型。
+  // 返回值：字段 HTML 字符串。
+  function passwordFieldHtml(id, label, placeholder, autocomplete) {
+    return '<div class="field"><label for="' + id + '">' + esc(label) + '</label>' +
+      '<div class="input-wrap"><input class="input" id="' + id + '" type="password" autocomplete="' + esc(autocomplete || 'current-password') + '" placeholder="' + esc(placeholder || '') + '">' +
+      '<button class="input-toggle" type="button" data-toggle-for="' + id + '" aria-label="显示密码">' + icon('eye', 17) + '</button></div></div>';
+  }
+
+  // 打开当前登录账号的修改密码弹窗。
+  // 参数：无。
+  // 返回值：无（通过弹窗与 toast 反馈结果）。
+  function openAccountPasswordModal() {
+    var username = state.user ? state.user.username : '';
+    var backdrop = openModal({
+      title: '修改密码',
+      bodyHtml:
+        '<form id="account-pass-form" novalidate>' +
+        '<p class="modal-lead">为 <strong>' + esc(username) + '</strong> 设置一个新的登录密码；保存后该账号在其他设备上的登录会话会全部下线。</p>' +
+        passwordFieldHtml('account-pass-cur', '当前密码', '请输入当前密码', 'current-password') +
+        passwordFieldHtml('account-pass-new', '新密码', '至少 10 位，包含两类字符', 'new-password') +
+        passwordFieldHtml('account-pass-new2', '确认新密码', '请再次输入新密码', 'new-password') +
+        '<div class="form-error" id="account-pass-msg" role="alert"><span id="account-pass-msg-text"></span></div>' +
+        '</form>',
+      footerHtml: '<button class="btn btn-ghost" type="button" data-modal-close>取消</button>' +
+        '<button class="btn btn-primary" type="button" id="account-pass-submit">修改密码</button>'
+    });
+    var form = backdrop.querySelector('#account-pass-form');
+    var msgBox = backdrop.querySelector('#account-pass-msg');
+    var msgText = backdrop.querySelector('#account-pass-msg-text');
+    var submitBtn = backdrop.querySelector('#account-pass-submit');
+    var busy = false;
+    function showError(message) {
+      msgText.textContent = message || '';
+      msgBox.classList.add('show');
+    }
+    async function submit() {
+      if (busy) return;
+      msgBox.classList.remove('show');
+      var cur = backdrop.querySelector('#account-pass-cur').value;
+      var n1 = backdrop.querySelector('#account-pass-new').value;
+      var n2 = backdrop.querySelector('#account-pass-new2').value;
+      if (!cur) { showError('请输入当前密码'); return; }
+      if (!n1) { showError('请输入新密码'); return; }
+      if (n1.length < 10) { showError('新密码至少需要 10 位'); return; }
+      if (n1 !== n2) { showError('两次输入的新密码不一致'); return; }
+      busy = true;
+      var oldLabel = submitBtn.textContent;
+      submitBtn.disabled = true;
+      submitBtn.textContent = '正在保存…';
+      try {
+        await api('/api/admin/change-password', { method: 'POST', body: { current_password: cur, new_password: n1 } });
+        closeModal();
+        toast('密码已修改，其他设备已下线', 'ok');
+      } catch (e) {
+        showError((e && e.message) || '修改密码失败，请稍后重试');
+        busy = false;
+        submitBtn.disabled = false;
+        submitBtn.textContent = oldLabel;
+      }
+    }
+    submitBtn.addEventListener('click', submit);
+    if (form) form.addEventListener('submit', function (e) { e.preventDefault(); submit(); });
+  }
+
+  // 打开当前登录账号的两步验证管理弹窗（开启、关闭、重新生成恢复码）。
+  // 参数：无。
+  // 返回值：Promise<void>，内部通过弹窗和 toast 反馈结果。
+  async function openAccountTotpModal() {
+    // 先拉取最新会话，避免其他设备已开启/关闭后菜单状态过期。
+    try {
+      var session = await api('/api/admin/session');
+      if (session && session.user) state.user = Object.assign({}, state.user, session.user);
+    } catch (e) { /* 网络失败时继续使用当前缓存状态 */ }
+    var enabled = !!(state.user && state.user.totp_enabled);
+    updateUserMenuTotpState(enabled);
+    var totp = {
+      mode: enabled ? 'enabled' : 'disabled',
+      setup: null,
+      recoveryCodes: [],
+      pending: null,
+      busy: false
+    };
+    var backdrop = openModal({
+      title: '两步验证',
+      wide: true,
+      bodyHtml: '<div id="account-totp-body"></div>',
+      footerHtml: '<span hidden></span>'
+    });
+    var bodyEl = backdrop.querySelector('#account-totp-body');
+    var actionsEl = backdrop.querySelector('.modal-actions');
+
+    // 在弹窗内显示两步验证错误信息。
+    // 参数：message 为错误文本；空字符串表示隐藏。
+    // 返回值：无。
+    function setTotpError(message) {
+      var box = bodyEl.querySelector('#account-totp-msg');
+      var text = bodyEl.querySelector('#account-totp-msg-text');
+      if (!box || !text) return;
+      text.textContent = message || '';
+      if (message) box.classList.add('show'); else box.classList.remove('show');
+    }
+
+    // 设置操作按钮的忙碌状态。
+    // 参数：busy 为是否忙碌；label 为忙碌时主按钮显示文本。
+    // 返回值：无。
+    function setTotpBusy(busy, label) {
+      totp.busy = !!busy;
+      actionsEl.querySelectorAll('button').forEach(function (btn) {
+        btn.disabled = !!busy;
+        if (busy && btn.classList.contains('btn-primary') && label) {
+          if (!btn.getAttribute('data-idle-label')) btn.setAttribute('data-idle-label', btn.textContent);
+          btn.textContent = label;
+        } else if (!busy && btn.classList.contains('btn-primary') && btn.getAttribute('data-idle-label')) {
+          btn.textContent = btn.getAttribute('data-idle-label');
+          btn.removeAttribute('data-idle-label');
+        }
+      });
+    }
+
+    // 调用开启接口并进入二维码确认界面。
+    // 参数：无。
+    // 返回值：Promise<void>。
+    async function startTotpSetup() {
+      if (totp.busy) return;
+      setTotpError('');
+      setTotpBusy(true, '正在生成…');
+      try {
+        var res = await api('/api/admin/totp/setup', { method: 'POST', body: {} });
+        if (!aliveModal()) return;
+        totp.setup = res || {};
+        totp.mode = 'setup';
+        totp.busy = false;
+        renderTotp();
+        setTimeout(function () { var input = bodyEl.querySelector('#account-totp-code'); if (input) input.focus(); }, 30);
+      } catch (e) {
+        if (!aliveModal()) return;
+        setTotpBusy(false);
+        setTotpError((e && e.message) || '生成两步验证配置失败，请稍后重试');
+      }
+    }
+
+    // 判断当前弹窗是否仍在页面中，避免异步返回后操作已关闭的弹窗。
+    // 参数：无。
+    // 返回值：布尔值。
+    function aliveModal() {
+      return !!(state.modal && state.modal.el === backdrop);
+    }
+
+    // 提交动态码完成两步验证开启，并展示一次性恢复码。
+    // 参数：无。
+    // 返回值：Promise<void>。
+    async function enableTotp() {
+      if (totp.busy) return;
+      var input = bodyEl.querySelector('#account-totp-code');
+      var code = input ? input.value.trim() : '';
+      if (!/^\d{6}$/.test(code)) { setTotpError('请输入身份验证器显示的 6 位数字动态码'); if (input) input.focus(); return; }
+      setTotpError('');
+      setTotpBusy(true, '正在验证…');
+      try {
+        var res = await api('/api/admin/totp/enable', { method: 'POST', body: { code: code } });
+        if (!aliveModal()) return;
+        totp.recoveryCodes = (res && res.recovery_codes) || [];
+        totp.mode = 'recovery';
+        totp.busy = false;
+        updateUserMenuTotpState(true);
+        renderTotp();
+        toast('两步验证已开启，请保存恢复码', 'ok');
+      } catch (e) {
+        if (!aliveModal()) return;
+        setTotpBusy(false);
+        setTotpError((e && e.message) || '开启失败，请检查动态码后重试');
+      }
+    }
+
+    // 校验已开启状态下的密码与第二因素。
+    // 参数：无。
+    // 返回值：包含 password 与 code 的对象；校验失败返回 null 并展示错误。
+    function readEnabledCredentials() {
+      var passEl = bodyEl.querySelector('#account-totp-pass');
+      var codeEl = bodyEl.querySelector('#account-totp-second');
+      var pass = passEl ? passEl.value : '';
+      var code = codeEl ? codeEl.value.trim() : '';
+      if (!pass || !code) { setTotpError('请填写当前密码和动态验证码 / 恢复码'); return null; }
+      return { password: pass, code: code };
+    }
+
+    // 在弹窗内显示关闭或重新生成恢复码的二次确认区。
+    // 参数：action 为 'disable' 或 'regen'；creds 为密码与验证码。
+    // 返回值：无。
+    function showTotpConfirm(action, creds) {
+      var box = bodyEl.querySelector('#account-totp-confirm');
+      if (!box) return;
+      totp.pending = { action: action, password: creds.password, code: creds.code };
+      var isDisable = action === 'disable';
+      box.innerHTML = '<div class="int-result ' + (isDisable ? 'is-danger' : 'is-warn') + '"><strong>' + (isDisable ? '确认关闭两步验证？' : '确认重新生成恢复码？') + '</strong>' +
+        '<p>' + (isDisable ? '关闭后登录将不再要求动态验证码，当前恢复码也会全部失效。' : '旧的 10 个恢复码会全部失效，并生成新的 10 个一次性恢复码。') + '</p>' +
+        '<div class="int-actions"><button type="button" class="btn btn-quiet" id="account-totp-confirm-cancel">先不操作</button><span class="int-spacer"></span>' +
+        '<button type="button" class="btn ' + (isDisable ? 'btn-danger' : 'btn-primary') + '" id="account-totp-confirm-ok">' + (isDisable ? '确认关闭' : '确认重新生成') + '</button></div></div>';
+      var cancelBtn = box.querySelector('#account-totp-confirm-cancel');
+      if (cancelBtn) cancelBtn.addEventListener('click', function () { totp.pending = null; box.innerHTML = ''; });
+      var okBtn = box.querySelector('#account-totp-confirm-ok');
+      if (okBtn) okBtn.addEventListener('click', function () {
+        var pending = totp.pending;
+        if (!pending || totp.busy) return;
+        box.innerHTML = '';
+        totp.pending = null;
+        if (pending.action === 'disable') disableTotp(pending.password, pending.code);
+        else regenerateRecoveryCodes(pending.password, pending.code);
+      });
+    }
+
+    // 关闭两步验证并同步左下角菜单状态。
+    // 参数：password 为当前密码；code 为动态码或恢复码。
+    // 返回值：Promise<void>。
+    async function disableTotp(password, code) {
+      setTotpError('');
+      setTotpBusy(true, '正在关闭…');
+      try {
+        await api('/api/admin/totp/disable', { method: 'POST', body: { password: password, code: code } });
+        if (!aliveModal()) return;
+        updateUserMenuTotpState(false);
+        closeModal();
+        toast('两步验证已关闭', 'ok');
+      } catch (e) {
+        if (!aliveModal()) return;
+        setTotpBusy(false);
+        setTotpError((e && e.message) || '关闭失败，请检查密码和验证码');
+      }
+    }
+
+    // 重新生成一次性恢复码并展示新恢复码。
+    // 参数：password 为当前密码；code 为动态码或恢复码。
+    // 返回值：Promise<void>。
+    async function regenerateRecoveryCodes(password, code) {
+      setTotpError('');
+      setTotpBusy(true, '正在生成…');
+      try {
+        var res = await api('/api/admin/totp/recovery-codes/regenerate', { method: 'POST', body: { password: password, code: code } });
+        if (!aliveModal()) return;
+        totp.recoveryCodes = (res && res.recovery_codes) || [];
+        totp.mode = 'recovery';
+        totp.busy = false;
+        renderTotp();
+        toast('恢复码已重新生成，请保存', 'ok');
+      } catch (e) {
+        if (!aliveModal()) return;
+        setTotpBusy(false);
+        setTotpError((e && e.message) || '重新生成失败，请检查密码和验证码');
+      }
+    }
+
+    // 根据当前状态渲染两步验证弹窗内容与底部操作按钮。
+    // 参数：无。
+    // 返回值：无。
+    function renderTotp() {
+      var html = '';
+      if (totp.mode === 'disabled') {
+        html = '<div class="account-security-head"><strong>两步验证</strong><span class="badge">未开启</span></div>' +
+          '<p class="modal-lead">开启后，登录时除账号密码外还需输入身份验证器（Google Authenticator、Microsoft Authenticator 等）生成的 6 位动态码，并提供 10 个一次性恢复码。</p>' +
+          '<div class="int-result is-info"><strong>建议开启</strong><p>开启后即使密码泄露，没有你的身份验证器也无法登录。</p></div>' +
+          '<div class="form-error" id="account-totp-msg" role="alert"><span id="account-totp-msg-text"></span></div>';
+        bodyEl.innerHTML = html;
+        actionsEl.innerHTML = '<button class="btn btn-ghost" type="button" data-modal-close>取消</button>' +
+          '<button class="btn btn-primary" type="button" id="account-totp-setup-btn">' + icon('shield', 15) + '开启两步验证</button>';
+        var setupBtn = actionsEl.querySelector('#account-totp-setup-btn');
+        if (setupBtn) setupBtn.addEventListener('click', startTotpSetup);
+        return;
+      }
+      if (totp.mode === 'setup') {
+        var s = totp.setup || {};
+        html = '<div class="account-security-head"><strong>开启两步验证</strong><span class="badge accent">待验证</span></div>' +
+          '<p class="modal-lead">请用手机身份验证器扫描二维码，或手动输入密钥添加账号；然后输入验证器显示的 6 位动态码完成开启。密钥 10 分钟内有效。</p>' +
+          '<div class="totp-setup-grid">' +
+          (s.qr_svg ? '<div class="totp-qr" role="group" aria-label="两步验证二维码">' + s.qr_svg + '</div>' : '<div class="totp-qr totp-qr-empty">二维码生成失败，请使用右侧密钥手动添加</div>') +
+          '<div class="totp-setup-detail">' +
+          '<div class="secret-box"><div class="secret-label"><span>两步验证密钥（仅本次设置显示）</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(s.secret || '') + '">' + icon('copy', 13) + '复制密钥</button></div><div class="secret-value">' + esc(s.secret || '') + '</div></div>' +
+          '<div class="copy-row mt-8"><input class="input mono" readonly value="' + esc(s.otpauth_url || '') + '" aria-label="otpauth 链接"><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(s.otpauth_url || '') + '">复制 otpauth 链接</button></div>' +
+          '<div class="field mt-12"><label for="account-totp-code">输入身份验证器当前 6 位动态码</label><input class="input" id="account-totp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位数字"></div>' +
+          '</div></div>' +
+          '<div class="form-error" id="account-totp-msg" role="alert"><span id="account-totp-msg-text"></span></div>';
+        bodyEl.innerHTML = html;
+        actionsEl.innerHTML = '<button class="btn btn-ghost" type="button" id="account-totp-back">返回</button>' +
+          '<button class="btn btn-primary" type="button" id="account-totp-enable-btn">确认开启两步验证</button>';
+        var backBtn = actionsEl.querySelector('#account-totp-back');
+        if (backBtn) backBtn.addEventListener('click', function () { totp.mode = 'disabled'; totp.setup = null; renderTotp(); });
+        var enableBtn = actionsEl.querySelector('#account-totp-enable-btn');
+        if (enableBtn) enableBtn.addEventListener('click', enableTotp);
+        var codeInput = bodyEl.querySelector('#account-totp-code');
+        if (codeInput) codeInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); enableTotp(); } });
+        return;
+      }
+      if (totp.mode === 'recovery') {
+        var codes = totp.recoveryCodes || [];
+        html = '<div class="account-security-head"><strong>两步验证已开启</strong><span class="badge ok">已开启</span></div>' +
+          '<div class="int-result is-warn"><strong>请立即保存这 10 个一次性恢复码</strong><p>每个恢复码只能使用一次；关闭弹窗后无法再次查看。丢失身份验证器时可使用恢复码登录。</p></div>' +
+          '<div class="secret-box"><div class="secret-label"><span>一次性恢复码</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(codes.join('\n')) + '">' + icon('copy', 13) + '复制全部</button></div><div class="secret-value">' + esc(codes.join('    ')) + '</div></div>';
+        bodyEl.innerHTML = html;
+        actionsEl.innerHTML = '<button class="btn btn-primary" type="button" data-modal-close>我已保存，关闭</button>';
+        return;
+      }
+      var enabledAt = state.user && state.user.totp_enabled_at ? fmtTime(state.user.totp_enabled_at) : '';
+      html = '<div class="account-security-head"><strong>两步验证</strong><span class="badge ok">已开启</span></div>' +
+        '<p class="modal-lead">' + (enabledAt ? '开启时间：' + esc(enabledAt) + '。' : '') + '登录时除账号密码外还需输入身份验证器动态码。如需更换验证器，请先关闭后重新开启。</p>' +
+        '<div class="form-grid"><div class="field"><label for="account-totp-pass">当前密码</label><div class="input-wrap"><input class="input" id="account-totp-pass" type="password" autocomplete="current-password"><button class="input-toggle" type="button" data-toggle-for="account-totp-pass" aria-label="显示密码">' + icon('eye', 17) + '</button></div></div>' +
+        '<div class="field"><label for="account-totp-second">动态验证码 / 恢复码</label><input class="input" id="account-totp-second" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位动态码或一次性恢复码"></div></div>' +
+        '<div class="int-result is-info"><p>重新生成恢复码会让旧的 10 个恢复码全部失效；关闭两步验证后登录只需账号密码。</p></div>' +
+        '<div id="account-totp-confirm" aria-live="polite"></div>' +
+        '<div class="form-error" id="account-totp-msg" role="alert"><span id="account-totp-msg-text"></span></div>';
+      bodyEl.innerHTML = html;
+      actionsEl.innerHTML = '<button class="btn btn-ghost" type="button" data-modal-close>关闭</button>' +
+        '<button class="btn btn-soft" type="button" id="account-totp-regen-btn">重新生成恢复码</button>' +
+        '<button class="btn btn-danger" type="button" id="account-totp-disable-btn">关闭两步验证</button>';
+      var regenBtn = actionsEl.querySelector('#account-totp-regen-btn');
+      if (regenBtn) regenBtn.addEventListener('click', function () {
+        setTotpError('');
+        var creds = readEnabledCredentials(); if (!creds) return;
+        showTotpConfirm('regen', creds);
+      });
+      var disableBtn = actionsEl.querySelector('#account-totp-disable-btn');
+      if (disableBtn) disableBtn.addEventListener('click', function () {
+        setTotpError('');
+        var creds = readEnabledCredentials(); if (!creds) return;
+        showTotpConfirm('disable', creds);
+      });
+    }
+    renderTotp();
+  }
+
   function registerCleanup(fn) {
     state.cleanup.push(fn);
   }
@@ -322,9 +668,20 @@
       '<aside class="sidebar" id="sidebar">' +
       '<div class="sidebar-brand"><span class="brand-mark brand-logo" aria-hidden="true"></span><div><div class="brand-name">消息中转站</div><div class="brand-sub">WECOM BRIDGE</div></div></div>' +
       '<nav class="nav" aria-label="主导航">' + navHTML + '</nav>' +
-      '<div class="sidebar-foot"><div class="user-chip"><span class="avatar">' + esc((state.user.username || '?').slice(0, 1).toUpperCase()) + '</span>' +
-      '<div class="user-meta"><div class="user-name">' + esc(state.user.username) + '</div><div class="user-role">' + (isAdmin ? '管理员' : '成员') + '</div></div>' +
-      '<button class="icon-btn" id="logout-btn" type="button" title="退出登录" aria-label="退出登录">' + icon('logout', 18) + '</button></div></div>' +
+      '<div class="sidebar-foot"><div class="user-menu-wrap" id="user-menu-wrap">' +
+      '<div class="user-chip"><button class="user-chip-trigger" id="user-menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu">' +
+      '<span class="avatar">' + esc((state.user.username || '?').slice(0, 1).toUpperCase()) + '</span>' +
+      '<span class="user-meta"><span class="user-name">' + esc(state.user.username) + '</span><span class="user-role">' + (isAdmin ? '管理员' : '成员') + '</span></span>' +
+      '<span class="user-chip-caret" aria-hidden="true">' + icon('chevronDown', 15) + '</span></button>' +
+      '<button class="icon-btn" id="logout-btn" type="button" title="退出登录" aria-label="退出登录">' + icon('logout', 18) + '</button></div>' +
+      '<div class="user-menu" id="user-menu" role="menu" aria-label="账号快捷操作" hidden>' +
+      '<div class="user-menu-head"><div class="user-menu-name">' + esc(state.user.username) + '</div><div class="user-menu-sub">' + (isAdmin ? '管理员' : '成员') + ' · 账号安全</div></div>' +
+      '<button class="user-menu-item" id="user-menu-password" type="button" role="menuitem">' + icon('key', 16) +
+      '<span><strong>修改密码</strong><small>修改后其他设备将下线</small></span></button>' +
+      '<button class="user-menu-item" id="user-menu-totp" type="button" role="menuitem">' + icon('shield', 16) +
+      '<span><strong>两步验证</strong><small>登录时增加动态码验证</small></span>' +
+      '<span class="badge' + (state.user.totp_enabled ? ' ok' : '') + '">' + (state.user.totp_enabled ? '已开启' : '未开启') + '</span></button>' +
+      '</div></div></div>' +
       '</aside>' +
       '<div class="sidebar-backdrop" id="sidebar-backdrop"></div>' +
       '<div class="main">' +
@@ -341,6 +698,42 @@
     document.getElementById('logout-btn').addEventListener('click', async function () {
       try { await api('/logout', { method: 'POST' }); } catch (e) { /* ignore */ }
       window.location.href = '/signin';
+    });
+    // 左下角账号菜单：点击用户名展开，提供修改密码与两步验证快捷入口。
+    var userMenuBtn = document.getElementById('user-menu-btn');
+    var userMenu = document.getElementById('user-menu');
+    function closeUserMenu(restoreFocus) {
+      if (!userMenu || !userMenuBtn) return;
+      var wasOpen = !userMenu.hidden;
+      userMenu.hidden = true;
+      userMenuBtn.setAttribute('aria-expanded', 'false');
+      if (wasOpen && restoreFocus) userMenuBtn.focus();
+    }
+    window.__closeUserMenu = closeUserMenu;
+    if (userMenuBtn && userMenu) {
+      userMenuBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var willOpen = userMenu.hidden;
+        userMenu.hidden = !willOpen;
+        userMenuBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+        if (willOpen) {
+          var firstItem = userMenu.querySelector('[role="menuitem"]');
+          if (firstItem) firstItem.focus();
+        }
+      });
+      userMenu.addEventListener('click', function (e) { e.stopPropagation(); });
+    }
+    var passwordMenuItem = document.getElementById('user-menu-password');
+    if (passwordMenuItem) passwordMenuItem.addEventListener('click', function () {
+      closeUserMenu(false);
+      if (window.__closeSidebar) window.__closeSidebar();
+      openAccountPasswordModal();
+    });
+    var totpMenuItem = document.getElementById('user-menu-totp');
+    if (totpMenuItem) totpMenuItem.addEventListener('click', function () {
+      closeUserMenu(false);
+      if (window.__closeSidebar) window.__closeSidebar();
+      openAccountTotpModal();
     });
     var sidebar = document.getElementById('sidebar');
     var backdrop = document.getElementById('sidebar-backdrop');
@@ -458,6 +851,7 @@
   async function renderRoute() {
     runCleanup();
     closeModal();
+    if (window.__closeUserMenu) window.__closeUserMenu(false);
     if (window.__closeSidebar) window.__closeSidebar();
     var path = location.pathname;
     var known = NAV.some(function (n) { return n.path === path; });
@@ -3717,6 +4111,7 @@
             try {
               var enabled = await api('/api/admin/totp/enable', { method: 'POST', body: { code: code } });
               state.totpRecoveryCodes = enabled.recovery_codes || [];
+              updateUserMenuTotpState(true);
               toast('两步验证已开启，请保存恢复码', 'ok');
               renderSettingsPage();
             } catch (e) { toast(e.message, 'err'); this.disabled = false; }
@@ -3736,6 +4131,7 @@
         try {
           await api('/api/admin/totp/disable', { method: 'POST', body: { password: pass, code: code } });
           state.totpRecoveryCodes = null;
+          updateUserMenuTotpState(false);
           toast('两步验证已关闭', 'ok');
           renderSettingsPage();
         } catch (e) { toast(e.message, 'err'); totpDisableBtn.disabled = false; }
@@ -3968,6 +4364,16 @@
   /* ---------------- 全局事件与启动 ---------------- */
 
   document.addEventListener('click', function (e) {
+    // 点击账号菜单以外的区域时收起左下角账号菜单。
+    var openUserMenu = document.getElementById('user-menu');
+    if (openUserMenu && !openUserMenu.hidden) {
+      var userMenuWrap = document.getElementById('user-menu-wrap');
+      if (userMenuWrap && !userMenuWrap.contains(e.target)) {
+        openUserMenu.hidden = true;
+        var menuToggle = document.getElementById('user-menu-btn');
+        if (menuToggle) menuToggle.setAttribute('aria-expanded', 'false');
+      }
+    }
     var link = e.target.closest ? e.target.closest('a[data-link]') : null;
     if (link) {
       var href = link.getAttribute('href');
@@ -4003,6 +4409,16 @@
   });
 
   window.addEventListener('popstate', function () { renderRoute(); });
+
+  // 按 Escape 收起左下角账号菜单，并把焦点还给菜单触发按钮。
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    var menu = document.getElementById('user-menu');
+    if (!menu || menu.hidden) return;
+    menu.hidden = true;
+    var trigger = document.getElementById('user-menu-btn');
+    if (trigger) { trigger.setAttribute('aria-expanded', 'false'); trigger.focus(); }
+  });
 
   async function init() {
     initPWAListeners();

@@ -311,7 +311,9 @@
   var doc = root.document;
   var DEFAULT_MESSAGE = '这是一条来自消息中转站的测试通知';
   var PUSH_LABELS = ['选应用', '创建通知密钥', '填写内容', '复制配置', '平台自测', '测试你的程序'];
-  var RECV_LABELS = ['填接收地址', '保存密钥', '启动并验证服务', '微信真实测试'];
+  var RECV_HUB_LABELS = ['选应用', '选方式', '配置接收', '保存凭证', '准备验证', '微信真实测试'];
+  var RECV_WEBHOOK_LABELS = ['选应用', '选方式', '填接收地址', '保存密钥', '启动并验证', '微信真实测试'];
+  var RECV_PULL_LABELS = ['选应用', '选方式', '创建读取凭证', '保存读取凭证', '准备微信测试', '微信真实测试'];
   var PUSH_TYPE_LABELS = { text: '文字', markdown: 'Markdown', image: '图片', textcard: '链接卡片' };
   var PUSH_TYPE_DEFS = [
     { type: 'text', icon: 'text', title: '文字 TXT', desc: '纯文本 msg，最多 2048 字节' },
@@ -331,7 +333,7 @@
   }
 
   function newRecv(botId) {
-    return { botId: botId || null, method: null,
+    return { botId: botId || null, method: null, hubStep: 1,
       webhook: { step: 1, loading: true, loadError: '', existing: null, replace: false, url: '', error: '', busy: false,
         secret: null, saved: false, testing: false, testResult: null, enabled: false,
         baselineLoading: false, baselineError: '', baseline: null, checking: false, checked: false,
@@ -477,7 +479,7 @@
       s.intent = kind;
       if (kind === 'receive') {
         if (!s.recv.botId) s.recv.botId = defaultBotId();
-        s.recv.method = null; s.screen = 'receive-home';
+        s.recv.method = null; s.recv.hubStep = 1; s.screen = 'receive-home';
       } else {
         if (!s.botId) s.botId = defaultBotId();
         syncPushName(); s.screen = 'push';
@@ -795,26 +797,51 @@
       s.recv = newRecv(id); s.recv.method = method || null;
       if (method === 'webhook') { s.screen = 'recv-webhook'; render(true); initWebhook(!!forceReplace); return; }
       if (method === 'pull') { s.recv.pull.name = (botById(id) ? botName(botById(id)) + ' 接收测试' : ''); s.screen = 'recv-pull'; render(true); return; }
+      // 从发送完成页等已知应用的入口进入时直接到“选方式”，需要更换应用可点“上一步”。
+      s.recv.hubStep = id ? 2 : 1;
       s.screen = 'receive-home'; render(true);
     }
+    // 渲染接收回复引导向导的第 1～2 步：先选应用，再选接收方式，版式与发送通知向导保持一致。
     function renderReceiveHome() {
       var b = currentRecvBot(), got = s.recv.botId || defaultBotId();
+      var step = (s.recv.hubStep === 2 && b) ? 2 : 1;
       var h = pageHead('接收回复', s.intent === 'both' ? '发送已配通。现在单独配置回复怎样交给你；只查看回复不需要配置。' : '把微信里的回复交给你的服务器或程序；只查看回复不需要配置。');
-      h += '<section class="card int-focus int-recv-hub" aria-labelledby="int-recv-title"><div class="int-eyebrow">先确定接收哪个应用</div><h2 id="int-recv-title" tabindex="-1">选择应用，再选回复怎么交给你</h2><p class="int-desc">这里列的是配置名称，不一定等于手机微信显示的应用名。</p>';
-      h += '<label class="field int-field" for="int-recv-bot"><span>接收回复的应用配置</span><select class="input" id="int-recv-bot" autocomplete="off"><option value="">请选择一个应用配置</option>' + activeBots().map(function (x) { return '<option value="' + esc(x.id) + '"' + (Number(x.id) === Number(got) ? ' selected' : '') + '>配置：' + esc(botName(x)) + ' · /' + esc(botRoute(x)) + '</option>'; }).join('') + '</select></label>';
-      h += '<div class="int-method-grid" role="group" aria-label="接收方式">';
-      h += '<button type="button" class="int-method" id="int-recv-webhook"' + (b ? '' : ' disabled') + '><span class="int-method-kicker">有公网 HTTPS 服务器</span><strong>推送到我的服务</strong><span>每次收到回复，平台带签名推送到你的地址。适合有后端程序的你。</span><em>配置 Webhook →</em></button>';
-      h += '<button type="button" class="int-method" id="int-recv-pull"' + (b ? '' : ' disabled') + '><span class="int-method-kicker">没有公网地址</span><strong>让我的程序来拉取</strong><span>消息保存在这里，你的程序凭一条只读凭证按游标分页读取。</span><em>创建读取凭证 →</em></button>';
-      h += '<button type="button" class="int-method" id="int-recv-view"' + (b ? '' : ' disabled') + '><span class="int-method-kicker">只想看看微信回复</span><strong>不接程序，直接看</strong><span>不需要 Webhook，也不需要读取凭证，去消息记录即可。</span><em>打开消息记录 →</em></button></div>';
-      h += '<div class="int-actions"><span class="int-spacer"></span><button type="button" class="btn btn-quiet" id="int-recv-home-back">' + (s.intent === 'both' ? '返回发送完成页' : '返回选择目标') + '</button></div></section>';
+      h += progress(RECV_HUB_LABELS, step);
+      if (step === 1) {
+        h += '<section class="card int-focus int-recv-hub" aria-labelledby="int-recv-title"><div class="int-eyebrow">第 1 步，共 6 步</div><h2 id="int-recv-title" tabindex="-1">选择要接收回复的应用</h2><p class="int-desc">先选择应用配置。这里列的是配置名称，不一定等于手机微信显示的应用名；请选择你平时能收到通知的那个应用。</p>';
+        h += '<label class="field int-field" for="int-recv-bot"><span>接收回复的应用配置</span><select class="input" id="int-recv-bot" autocomplete="off"><option value="">请选择一个应用配置</option>' + activeBots().map(function (x) { return '<option value="' + esc(x.id) + '"' + (Number(x.id) === Number(got) ? ' selected' : '') + '>配置：' + esc(botName(x)) + ' · /' + esc(botRoute(x)) + '</option>'; }).join('') + '</select></label>';
+        if (!activeBots().length) h += '<div class="int-result is-warn"><p>还没有可用的企业微信应用，请先让管理员在「机器人」里完成配置。</p></div>';
+        else if (b) h += '<p class="int-muted int-small">已选配置：' + esc(botConfigLabel(b)) + '</p>';
+        h += '<div class="int-actions"><button type="button" class="btn btn-quiet" id="int-recv-home-back">' + (s.intent === 'both' ? '返回发送完成页' : '返回选择目标') + '</button><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-recv-next-1"' + (b ? '' : ' disabled') + '>下一步：选择接收方式</button></div></section>';
+        return h;
+      }
+      h += '<section class="card int-focus int-recv-hub" aria-labelledby="int-recv-title"><div class="int-eyebrow">第 2 步，共 6 步</div><h2 id="int-recv-title" tabindex="-1">选择回复怎么交给你</h2><p class="int-desc">已选应用' + esc(botConfigLabel(b)) + '。按你的条件选一种方式，接下来会继续一步一步带你配置并验证。</p>';
+      h += '<div class="int-choice-grid int-recv-choice-grid" role="group" aria-label="接收方式">';
+      h += '<button type="button" class="int-choice" id="int-recv-webhook"><span class="int-choice-num">有公网 HTTPS 服务器</span><strong>推送到我的服务</strong><span>每次收到回复，平台带签名推送到你的地址。适合有后端程序的你。</span><em>配置 Webhook →</em></button>';
+      h += '<button type="button" class="int-choice" id="int-recv-pull"><span class="int-choice-num">没有公网地址</span><strong>让我的程序来拉取</strong><span>消息保存在这里，你的程序凭一条只读凭证按游标分页读取。</span><em>创建读取凭证 →</em></button>';
+      h += '<button type="button" class="int-choice" id="int-recv-view"><span class="int-choice-num">只想看看微信回复</span><strong>不接程序，直接看</strong><span>不需要 Webhook，也不需要读取凭证，去消息记录即可。</span><em>打开消息记录 →</em></button></div>';
+      h += '<div class="int-actions"><button type="button" class="btn btn-quiet" id="int-recv-home-back">上一步：更换应用</button></div></section>';
       return h;
     }
     function bindReceiveHome() {
-      var sel = q('#int-recv-bot'); if (sel) sel.addEventListener('change', function () { s.recv = newRecv(Number(sel.value) || null); render(false); });
+      var step = (s.recv.hubStep === 2 && currentRecvBot()) ? 2 : 1;
+      var sel = q('#int-recv-bot');
+      if (sel) sel.addEventListener('change', function () {
+        var nextBot = newRecv(Number(sel.value) || null);
+        s.recv.botId = nextBot.botId; s.recv.method = null;
+        s.recv.webhook = nextBot.webhook; s.recv.pull = nextBot.pull;
+        s.recv.hubStep = 1;
+        render(false);
+      });
+      var next = q('#int-recv-next-1');
+      if (next) next.addEventListener('click', function () { if (!currentRecvBot()) return; s.recv.hubStep = 2; render(true); });
       var w = q('#int-recv-webhook'); if (w) w.addEventListener('click', function () { if (s.recv.botId) startReceive(s.recv.botId, 'webhook'); });
       var p = q('#int-recv-pull'); if (p) p.addEventListener('click', function () { if (s.recv.botId) startReceive(s.recv.botId, 'pull'); });
       var v = q('#int-recv-view'); if (v) v.addEventListener('click', function () { ctx.navigate('/messages?bot_id=' + encodeURIComponent(s.recv.botId || '')); });
-      var bk = q('#int-recv-home-back'); if (bk) bk.addEventListener('click', function () { if (s.intent === 'both') { s.screen = 'push-done'; render(true); } else { s.screen = 'intent'; render(true); } });
+      var bk = q('#int-recv-home-back'); if (bk) bk.addEventListener('click', function () {
+        if (step === 2) { s.recv.hubStep = 1; render(true); return; }
+        if (s.intent === 'both') { s.screen = 'push-done'; render(true); } else { s.screen = 'intent'; render(true); }
+      });
     }
 
     async function initWebhook(forceReplace) {
@@ -853,30 +880,32 @@
     function renderWebhook() {
       var w = s.recv.webhook, bot = currentRecvBot();
       var h = pageHead('接收回复 · 推送到我的服务', '你填地址、保存密钥、启动服务，然后由平台真实测试，一次只做一步。');
+      var webhookStep = w.step + 2;
       if (!w.loading && w.existing && w.existing.has_secret && !w.replace) {
+        h += progress(RECV_WEBHOOK_LABELS, webhookStep);
         h += '<section class="card int-focus"><div class="int-eyebrow">这个应用已经配置过接收地址</div><h2 id="int-step-title" tabindex="-1">已有签名密钥，不会自动替换</h2><div class="int-result is-info"><p>接收地址：' + esc(w.existing.url || '尚未填写') + '。状态：' + (w.existing.enabled ? '实时转发已开启' : '实时转发未开启') + '。</p><p>签名密钥已存在，平台不会再次显示它。若要继续使用现有配置，不用重新生成。</p></div>';
         h += '<p class="int-desc">重新配置会替换接收地址，并生成一条新的签名密钥，旧程序将无法通过验签。请确认你正在修改的是需要测试的应用。</p>';
         h += '<div class="int-actions int-actions-wrap"><button type="button" class="btn btn-quiet" id="int-recv-back">返回选择方式</button><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-webhook-replace">重新配置此应用</button></div></section>';
         return h;
       }
-      h += progress(RECV_LABELS, w.step);
+      h += progress(RECV_WEBHOOK_LABELS, webhookStep);
       if (w.loading) { h += '<div class="int-empty" role="status"><span class="spinner" aria-hidden="true"></span><p>正在读取这个应用的接收配置…</p></div>'; return h; }
       if (w.loadError) { h += '<div class="int-result is-danger" role="alert"><strong>暂时无法读取接收配置</strong><p>' + esc(w.loadError) + '</p></div><div class="int-actions"><button type="button" class="btn btn-quiet" id="int-recv-back">返回</button><span class="int-spacer"></span><button type="button" class="btn btn-primary" id="int-webhook-reload">重新读取</button></div>'; return h; }
       if (!bot) { h += '<div class="int-result is-warn"><p>请先返回选择一个应用。</p></div><button type="button" class="btn btn-primary" id="int-recv-back">返回选择方式</button>'; return h; }
       if (w.step === 1) {
         var existingUrl = w.url || (w.existing ? (w.existing.url || '') : '');
-        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 1 步，共 4 步</div><h2 id="int-step-title" tabindex="-1">你的服务在哪里接收回复？</h2><p class="int-desc">填写第 1 步选中的配置' + esc(botConfigLabel(bot)) + '的回复要推送到的公网 HTTPS 地址，例如你的后端 <code>/wecom/notify</code> 接口。保存时先不启用，等测试通过再开。</p>';
+        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 3 步，共 6 步</div><h2 id="int-step-title" tabindex="-1">你的服务在哪里接收回复？</h2><p class="int-desc">填写第 1 步选中的配置' + esc(botConfigLabel(bot)) + '的回复要推送到的公网 HTTPS 地址，例如你的后端 <code>/wecom/notify</code> 接口。保存时先不启用，等测试通过再开。</p>';
         if (w.replace && w.existing && w.existing.has_secret) h += '<div class="int-result is-warn"><strong>重新配置会生成新的签名密钥</strong><p>原接收地址和密钥将被替换；旧程序立即无法通过验签。实时转发会先关闭，等测试通过后再启用。</p></div>';
         h += '<label class="field int-field" for="int-wh-url-input"><span>后端接收地址</span><input class="input" id="int-wh-url-input" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://你的服务器/wecom/notify" value="' + esc(existingUrl) + '" aria-describedby="int-wh-url-help"><small class="hint" id="int-wh-url-help">平台向这个地址发送 POST；推荐公网 HTTPS。测试期间不要填写别的生产服务地址。</small></label><div id="int-wh-url-status" role="status" aria-live="polite"></div>';
         h += '<div class="int-actions"><button type="button" class="btn btn-quiet" id="int-recv-back">返回选择方式</button><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-webhook-save">保存地址并生成签名密钥</button></div></section>';
       } else if (w.step === 2) {
-        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 2 步，共 4 步 · 已保存地址</div><h2 id="int-step-title" tabindex="-1">保存这条签名密钥</h2><p class="int-desc">已为第 1 步选中的配置' + esc(botConfigLabel(bot)) + '生成独立签名密钥。你的服务用它验证请求确实来自平台。</p><div class="int-result is-warn"><strong>只显示这一次</strong><p>离开或刷新后无法再次查看。下一步的验证代码已经替你填入这条密钥。</p></div>';
+        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 4 步，共 6 步 · 已保存地址</div><h2 id="int-step-title" tabindex="-1">保存这条签名密钥</h2><p class="int-desc">已为第 1 步选中的配置' + esc(botConfigLabel(bot)) + '生成独立签名密钥。你的服务用它验证请求确实来自平台。</p><div class="int-result is-warn"><strong>只显示这一次</strong><p>离开或刷新后无法再次查看。下一步的验证代码已经替你填入这条密钥。</p></div>';
         h += '<div class="int-secret-label">签名密钥（Webhook secret）</div><div class="int-secret-row"><code class="int-secret" id="int-wh-secret" tabindex="0">' + esc(w.secret) + '</code><button type="button" class="btn btn-soft" data-int-copy="' + esc(w.secret) + '" data-idle-label="复制密钥">复制密钥</button></div>';
         h += '<label class="int-check"><input type="checkbox" id="int-wh-saved"' + (w.saved ? ' checked' : '') + '><span>我已保存好这条签名密钥</span></label>';
         h += '<div class="int-actions"><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-webhook-secret-next"' + (w.saved ? '' : ' disabled') + '>下一步：启动我的服务</button></div></section>';
       } else if (w.step === 3) {
         var code = verificationCode(w.secret || '');
-        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 3 步，共 4 步</div><h2 id="int-step-title" tabindex="-1">启动接收服务，再让平台发测试</h2><p class="int-desc">把下面代码保存为 <code>receive-test.js</code>，在公网服务器运行 <code>node receive-test.js</code>。它监听本机 3000 端口，验签成功返回 200，失败返回 401，并把通过验签的事件打到日志。请让 HTTPS 反向代理把 <code>' + esc(w.url) + '</code> 转到这个服务，再回来点测试。</p>';
+        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 5 步，共 6 步</div><h2 id="int-step-title" tabindex="-1">启动接收服务，再让平台发测试</h2><p class="int-desc">把下面代码保存为 <code>receive-test.js</code>，在公网服务器运行 <code>node receive-test.js</code>。它监听本机 3000 端口，验签成功返回 200，失败返回 401，并把通过验签的事件打到日志。请让 HTTPS 反向代理把 <code>' + esc(w.url) + '</code> 转到这个服务，再回来点测试。</p>';
         h += '<pre class="int-config-code" id="int-verify-code" tabindex="0" aria-label="可直接运行的验签服务代码">' + esc(code) + '</pre><div class="int-actions int-actions-wrap"><button type="button" class="btn btn-quiet" id="int-webhook-back-url">修改地址</button><span class="int-spacer"></span><button type="button" class="btn btn-soft" data-int-copy="' + esc(code) + '" data-idle-label="复制验证代码">复制验证代码</button><button type="button" class="btn btn-primary btn-lg" id="int-webhook-test">我的服务已启动，发送测试事件</button></div>';
         var tr = w.testResult;
         if (tr) {
@@ -890,7 +919,7 @@
         }
         h += '</section>';
       } else if (w.step === 4) {
-        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 4 步，共 4 步</div><h2 id="int-step-title" tabindex="-1">最后，用微信发一条真实回复</h2><p class="int-desc">实时转发已启用。请在手机微信里给你平时收到该应用通知的会话发一条测试消息，例如：接收测试。发完回来检查平台是否收到，以及是否推送到你的服务。</p><p class="int-muted int-small">配置名' + esc(botConfigLabel(bot)) + '只用于在本平台区分应用，手机微信里可能显示为企业的应用名。</p>';
+        h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 6 步，共 6 步</div><h2 id="int-step-title" tabindex="-1">最后，用微信发一条真实回复</h2><p class="int-desc">实时转发已启用。请在手机微信里给你平时收到该应用通知的会话发一条测试消息，例如：接收测试。发完回来检查平台是否收到，以及是否推送到你的服务。</p><p class="int-muted int-small">配置名' + esc(botConfigLabel(bot)) + '只用于在本平台区分应用，手机微信里可能显示为企业的应用名。</p>';
         if (w.baselineError) h += '<div class="int-result is-danger" role="alert"><strong>暂时无法准备真实消息检查</strong><p>' + esc(w.baselineError) + '</p></div><div class="int-actions"><span class="int-spacer"></span><button type="button" class="btn btn-primary" id="int-inbound-retry">重试准备检查</button></div>';
         if (w.baselineLoading) h += '<div class="int-inline-status" role="status"><span class="spinner" aria-hidden="true"></span>正在准备接收检查…</div>';
         var ev = w.evidence;
@@ -915,7 +944,7 @@
     }
     function bindWebhook() {
       var w = s.recv.webhook;
-      var back = q('#int-recv-back'); if (back) back.addEventListener('click', function () { s.recv = newRecv(s.recv.botId); s.screen = 'receive-home'; render(true); });
+      var back = q('#int-recv-back'); if (back) back.addEventListener('click', function () { s.recv = newRecv(s.recv.botId); s.recv.hubStep = 2; s.screen = 'receive-home'; render(true); });
       var reload = q('#int-webhook-reload'); if (reload) reload.addEventListener('click', function () { initWebhook(false); });
       var replace = q('#int-webhook-replace'); if (replace) replace.addEventListener('click', function () { w.replace = true; w.url = (w.existing && w.existing.url) || ''; render(true); });
       if (w.step === 1) {
@@ -986,7 +1015,7 @@
 
     function bindPull() {
       var r = s.recv, p = r.pull, bot = currentRecvBot();
-      var back = q('#int-pull-back'); if (back) back.addEventListener('click', function () { s.recv = newRecv(s.recv.botId); s.screen = 'receive-home'; render(true); });
+      var back = q('#int-pull-back'); if (back) back.addEventListener('click', function () { s.recv = newRecv(s.recv.botId); s.recv.hubStep = 2; s.screen = 'receive-home'; render(true); });
       var name = q('#int-pull-name'); if (name) name.addEventListener('input', function () { p.name = name.value; });
       var days = q('#int-pull-days'); if (days) days.addEventListener('change', function () { p.days = Number(days.value) || 90; });
       var create = q('#int-pull-create'); if (create) create.addEventListener('click', async function () {
@@ -1029,29 +1058,31 @@
     }
     function renderPull() {
       var r = s.recv, p = r.pull, bot = currentRecvBot();
+      var pullStep = !p.secret ? 3 : (!p.saved ? 4 : (!p.testReady ? 5 : 6));
       var h = pageHead('接收回复 · 程序来拉取', '没有公网服务器也能收：先建只读凭证，再用微信真实回复验证它确实能读到。');
+      h += progress(RECV_PULL_LABELS, pullStep);
       h += '<section class="card int-focus" aria-labelledby="int-step-title">';
       if (!bot) { h += '<h2 id="int-step-title" tabindex="-1">请先选择应用</h2><div class="int-actions"><button type="button" class="btn btn-primary" id="int-pull-back">返回</button></div>'; return h + '</section>'; }
       if (!p.secret) {
-        h += '<div class="int-eyebrow">创建并验证读取凭证</div><h2 id="int-step-title" tabindex="-1">创建一条只读凭证</h2><p class="int-desc">它只能读取第 1 步选中的配置' + esc(botConfigLabel(bot)) + '收到的消息。你的程序带它分页拉取，不占用公网地址，也不能发送微信通知。</p>';
+        h += '<div class="int-eyebrow">第 3 步，共 6 步</div><h2 id="int-step-title" tabindex="-1">创建一条只读凭证</h2><p class="int-desc">它只能读取第 1 步选中的配置' + esc(botConfigLabel(bot)) + '收到的消息。你的程序带它分页拉取，不占用公网地址，也不能发送微信通知。</p>';
         h += '<label class="field int-field" for="int-pull-name"><span>给使用这条凭证的程序起个名字</span><input class="input" id="int-pull-name" type="text" maxlength="40" autocomplete="off" spellcheck="false" value="' + esc(p.name) + '"></label>';
         h += '<label class="field int-field" for="int-pull-days"><span>有效期限</span><select class="input" id="int-pull-days"><option value="30"' + (Number(p.days) === 30 ? ' selected' : '') + '>30 天</option><option value="90"' + (Number(p.days) === 90 ? ' selected' : '') + '>90 天（推荐）</option><option value="180"' + (Number(p.days) === 180 ? ' selected' : '') + '>180 天</option><option value="365"' + (Number(p.days) === 365 ? ' selected' : '') + '>365 天</option></select><small class="hint">到期后凭证失效，需要重新创建。平台只保存凭证摘要。</small></label><div id="int-pull-status" role="status" aria-live="polite"></div>';
         h += '<div class="int-actions"><button type="button" class="btn btn-quiet" id="int-pull-back">返回选择方式</button><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-pull-create">创建读取凭证</button></div>';
       } else if (!p.testReady) {
         if (!p.saved) {
-          h += '<div class="int-eyebrow">读取凭证已创建</div><h2 id="int-step-title" tabindex="-1">保存这条读取凭证</h2><p class="int-desc">它和通知密钥、签名密钥不是同一个东西；这条只用于拉取第 1 步选中的配置' + esc(botConfigLabel(bot)) + '收到的消息。</p><div class="int-result is-warn"><strong>只显示这一次</strong><p>离开或刷新后无法再次查看。请现在复制保存到你的拉取程序里。</p></div>';
+          h += '<div class="int-eyebrow">第 4 步，共 6 步 · 已创建读取凭证</div><h2 id="int-step-title" tabindex="-1">保存这条读取凭证</h2><p class="int-desc">它和通知密钥、签名密钥不是同一个东西；这条只用于拉取第 1 步选中的配置' + esc(botConfigLabel(bot)) + '收到的消息。</p><div class="int-result is-warn"><strong>只显示这一次</strong><p>离开或刷新后无法再次查看。请现在复制保存到你的拉取程序里。</p></div>';
           h += '<div class="int-secret-label">读取凭证（只读 Token）</div><div class="int-secret-row"><code class="int-secret" id="int-pull-secret" tabindex="0">' + esc(p.secret) + '</code><button type="button" class="btn btn-soft" data-int-copy="' + esc(p.secret) + '" data-idle-label="复制凭证">复制凭证</button></div>';
           h += '<label class="int-check"><input type="checkbox" id="int-pull-saved"' + (p.saved ? ' checked' : '') + '><span>我已保存好这条读取凭证</span></label>';
           if (p.error) h += '<div class="int-result is-danger" role="alert"><p>' + esc(p.error) + '</p></div>';
           h += '<div class="int-actions"><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-pull-next"' + (p.saved && !p.loading ? '' : ' disabled') + '>' + (p.loading ? '正在准备检查…' : '下一步：用微信发一条真实回复') + '</button></div>';
         } else {
-          h += '<div class="int-eyebrow">读取凭证已保存</div><h2 id="int-step-title" tabindex="-1">准备用真实微信回复测试</h2><p class="int-desc">下一步会先记录当前消息位置，再由你在手机微信里给平时收到该应用通知的会话发一条新消息。随后平台用这条只读凭证调用读取接口，确认能拉到你的新消息。</p>';
+          h += '<div class="int-eyebrow">第 5 步，共 6 步 · 凭证已保存</div><h2 id="int-step-title" tabindex="-1">准备用真实微信回复测试</h2><p class="int-desc">下一步会先记录当前消息位置，再由你在手机微信里给平时收到该应用通知的会话发一条新消息。随后平台用这条只读凭证调用读取接口，确认能拉到你的新消息。</p>';
           if (p.loading) h += '<div class="int-inline-status" role="status"><span class="spinner" aria-hidden="true"></span>正在准备检查…</div>';
           if (p.error) h += '<div class="int-result is-danger" role="alert"><p>' + esc(p.error) + '</p></div>';
           h += '<div class="int-actions"><span class="int-spacer"></span><button type="button" class="btn btn-primary btn-lg" id="int-pull-next"' + (p.loading ? ' disabled' : '') + '>' + (p.loading ? '正在准备检查…' : (p.error ? '重试准备检查' : '准备检查，去微信发消息')) + '</button></div>';
         }
       } else {
-        h += '<div class="int-eyebrow">验证只读凭证与微信回复</div><h2 id="int-step-title" tabindex="-1">用微信发一条真实回复</h2><p class="int-desc">请在手机微信里给你平时收到该应用通知的那个会话发送一条测试消息，例如：接收测试。发完回来点检查，平台会用你刚保存的只读凭证读取新消息。</p><p class="int-muted int-small">配置名' + esc(botConfigLabel(bot)) + '只用于在本平台区分应用，手机微信里可能显示为企业的应用名。</p>';
+        h += '<div class="int-eyebrow">第 6 步，共 6 步</div><h2 id="int-step-title" tabindex="-1">用微信发一条真实回复</h2><p class="int-desc">请在手机微信里给你平时收到该应用通知的那个会话发送一条测试消息，例如：接收测试。发完回来点检查，平台会用你刚保存的只读凭证读取新消息。</p><p class="int-muted int-small">配置名' + esc(botConfigLabel(bot)) + '只用于在本平台区分应用，手机微信里可能显示为企业的应用名。</p>';
         var res = p.result;
         if (p.error) h += '<div class="int-result is-danger" role="alert"><p>' + esc(p.error) + '</p></div>';
         if (res) {
@@ -1085,7 +1116,7 @@
       return h;
     }
     function bindRecvDone() {
-      var a = q('#int-recv-again'); if (a) a.addEventListener('click', function () { var id = s.recv.botId; s.recv = newRecv(id); s.screen = 'receive-home'; render(true); });
+      var a = q('#int-recv-again'); if (a) a.addEventListener('click', function () { var id = s.recv.botId; s.recv = newRecv(id); s.recv.hubStep = id ? 2 : 1; s.screen = 'receive-home'; render(true); });
       var g = q('#int-recv-go-overview'); if (g) g.addEventListener('click', function () { ctx.navigate('/'); });
     }
 
@@ -2305,6 +2336,7 @@
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.3"/>',
     arrowRight: '<path d="M4 12h16M14 6l6 6-6 6"/>',
     arrowLeft: '<path d="M20 12H4M10 6l-6 6 6 6"/>',
+    chevronDown: '<path d="m6 9 6 6 6-6"/>',
     refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/><path d="M10 11v5M14 11v5"/>',
@@ -2479,6 +2511,351 @@
     });
   }
 
+  /* ---------------- 账号快捷操作（左下角用户菜单） ---------------- */
+
+  // 同步左下角账号菜单里的两步验证状态文字与徽标。
+  // 参数：enabled 为是否已开启两步验证。
+  // 返回值：无。
+  function updateUserMenuTotpState(enabled) {
+    if (state.user) state.user.totp_enabled = !!enabled;
+    var item = document.getElementById('user-menu-totp');
+    if (!item) return;
+    var badgeEl = item.querySelector('.badge');
+    if (badgeEl) {
+      badgeEl.className = 'badge' + (enabled ? ' ok' : '');
+      badgeEl.textContent = enabled ? '已开启' : '未开启';
+    }
+  }
+
+  // 生成带显示/隐藏切换按钮的密码输入框 HTML。
+  // 参数：id 为输入框与切换按钮关联 ID；label 为标签；placeholder 为占位提示；autocomplete 为浏览器自动填充类型。
+  // 返回值：字段 HTML 字符串。
+  function passwordFieldHtml(id, label, placeholder, autocomplete) {
+    return '<div class="field"><label for="' + id + '">' + esc(label) + '</label>' +
+      '<div class="input-wrap"><input class="input" id="' + id + '" type="password" autocomplete="' + esc(autocomplete || 'current-password') + '" placeholder="' + esc(placeholder || '') + '">' +
+      '<button class="input-toggle" type="button" data-toggle-for="' + id + '" aria-label="显示密码">' + icon('eye', 17) + '</button></div></div>';
+  }
+
+  // 打开当前登录账号的修改密码弹窗。
+  // 参数：无。
+  // 返回值：无（通过弹窗与 toast 反馈结果）。
+  function openAccountPasswordModal() {
+    var username = state.user ? state.user.username : '';
+    var backdrop = openModal({
+      title: '修改密码',
+      bodyHtml:
+        '<form id="account-pass-form" novalidate>' +
+        '<p class="modal-lead">为 <strong>' + esc(username) + '</strong> 设置一个新的登录密码；保存后该账号在其他设备上的登录会话会全部下线。</p>' +
+        passwordFieldHtml('account-pass-cur', '当前密码', '请输入当前密码', 'current-password') +
+        passwordFieldHtml('account-pass-new', '新密码', '至少 10 位，包含两类字符', 'new-password') +
+        passwordFieldHtml('account-pass-new2', '确认新密码', '请再次输入新密码', 'new-password') +
+        '<div class="form-error" id="account-pass-msg" role="alert"><span id="account-pass-msg-text"></span></div>' +
+        '</form>',
+      footerHtml: '<button class="btn btn-ghost" type="button" data-modal-close>取消</button>' +
+        '<button class="btn btn-primary" type="button" id="account-pass-submit">修改密码</button>'
+    });
+    var form = backdrop.querySelector('#account-pass-form');
+    var msgBox = backdrop.querySelector('#account-pass-msg');
+    var msgText = backdrop.querySelector('#account-pass-msg-text');
+    var submitBtn = backdrop.querySelector('#account-pass-submit');
+    var busy = false;
+    function showError(message) {
+      msgText.textContent = message || '';
+      msgBox.classList.add('show');
+    }
+    async function submit() {
+      if (busy) return;
+      msgBox.classList.remove('show');
+      var cur = backdrop.querySelector('#account-pass-cur').value;
+      var n1 = backdrop.querySelector('#account-pass-new').value;
+      var n2 = backdrop.querySelector('#account-pass-new2').value;
+      if (!cur) { showError('请输入当前密码'); return; }
+      if (!n1) { showError('请输入新密码'); return; }
+      if (n1.length < 10) { showError('新密码至少需要 10 位'); return; }
+      if (n1 !== n2) { showError('两次输入的新密码不一致'); return; }
+      busy = true;
+      var oldLabel = submitBtn.textContent;
+      submitBtn.disabled = true;
+      submitBtn.textContent = '正在保存…';
+      try {
+        await api('/api/admin/change-password', { method: 'POST', body: { current_password: cur, new_password: n1 } });
+        closeModal();
+        toast('密码已修改，其他设备已下线', 'ok');
+      } catch (e) {
+        showError((e && e.message) || '修改密码失败，请稍后重试');
+        busy = false;
+        submitBtn.disabled = false;
+        submitBtn.textContent = oldLabel;
+      }
+    }
+    submitBtn.addEventListener('click', submit);
+    if (form) form.addEventListener('submit', function (e) { e.preventDefault(); submit(); });
+  }
+
+  // 打开当前登录账号的两步验证管理弹窗（开启、关闭、重新生成恢复码）。
+  // 参数：无。
+  // 返回值：Promise<void>，内部通过弹窗和 toast 反馈结果。
+  async function openAccountTotpModal() {
+    // 先拉取最新会话，避免其他设备已开启/关闭后菜单状态过期。
+    try {
+      var session = await api('/api/admin/session');
+      if (session && session.user) state.user = Object.assign({}, state.user, session.user);
+    } catch (e) { /* 网络失败时继续使用当前缓存状态 */ }
+    var enabled = !!(state.user && state.user.totp_enabled);
+    updateUserMenuTotpState(enabled);
+    var totp = {
+      mode: enabled ? 'enabled' : 'disabled',
+      setup: null,
+      recoveryCodes: [],
+      pending: null,
+      busy: false
+    };
+    var backdrop = openModal({
+      title: '两步验证',
+      wide: true,
+      bodyHtml: '<div id="account-totp-body"></div>',
+      footerHtml: '<span hidden></span>'
+    });
+    var bodyEl = backdrop.querySelector('#account-totp-body');
+    var actionsEl = backdrop.querySelector('.modal-actions');
+
+    // 在弹窗内显示两步验证错误信息。
+    // 参数：message 为错误文本；空字符串表示隐藏。
+    // 返回值：无。
+    function setTotpError(message) {
+      var box = bodyEl.querySelector('#account-totp-msg');
+      var text = bodyEl.querySelector('#account-totp-msg-text');
+      if (!box || !text) return;
+      text.textContent = message || '';
+      if (message) box.classList.add('show'); else box.classList.remove('show');
+    }
+
+    // 设置操作按钮的忙碌状态。
+    // 参数：busy 为是否忙碌；label 为忙碌时主按钮显示文本。
+    // 返回值：无。
+    function setTotpBusy(busy, label) {
+      totp.busy = !!busy;
+      actionsEl.querySelectorAll('button').forEach(function (btn) {
+        btn.disabled = !!busy;
+        if (busy && btn.classList.contains('btn-primary') && label) {
+          if (!btn.getAttribute('data-idle-label')) btn.setAttribute('data-idle-label', btn.textContent);
+          btn.textContent = label;
+        } else if (!busy && btn.classList.contains('btn-primary') && btn.getAttribute('data-idle-label')) {
+          btn.textContent = btn.getAttribute('data-idle-label');
+          btn.removeAttribute('data-idle-label');
+        }
+      });
+    }
+
+    // 调用开启接口并进入二维码确认界面。
+    // 参数：无。
+    // 返回值：Promise<void>。
+    async function startTotpSetup() {
+      if (totp.busy) return;
+      setTotpError('');
+      setTotpBusy(true, '正在生成…');
+      try {
+        var res = await api('/api/admin/totp/setup', { method: 'POST', body: {} });
+        if (!aliveModal()) return;
+        totp.setup = res || {};
+        totp.mode = 'setup';
+        totp.busy = false;
+        renderTotp();
+        setTimeout(function () { var input = bodyEl.querySelector('#account-totp-code'); if (input) input.focus(); }, 30);
+      } catch (e) {
+        if (!aliveModal()) return;
+        setTotpBusy(false);
+        setTotpError((e && e.message) || '生成两步验证配置失败，请稍后重试');
+      }
+    }
+
+    // 判断当前弹窗是否仍在页面中，避免异步返回后操作已关闭的弹窗。
+    // 参数：无。
+    // 返回值：布尔值。
+    function aliveModal() {
+      return !!(state.modal && state.modal.el === backdrop);
+    }
+
+    // 提交动态码完成两步验证开启，并展示一次性恢复码。
+    // 参数：无。
+    // 返回值：Promise<void>。
+    async function enableTotp() {
+      if (totp.busy) return;
+      var input = bodyEl.querySelector('#account-totp-code');
+      var code = input ? input.value.trim() : '';
+      if (!/^\d{6}$/.test(code)) { setTotpError('请输入身份验证器显示的 6 位数字动态码'); if (input) input.focus(); return; }
+      setTotpError('');
+      setTotpBusy(true, '正在验证…');
+      try {
+        var res = await api('/api/admin/totp/enable', { method: 'POST', body: { code: code } });
+        if (!aliveModal()) return;
+        totp.recoveryCodes = (res && res.recovery_codes) || [];
+        totp.mode = 'recovery';
+        totp.busy = false;
+        updateUserMenuTotpState(true);
+        renderTotp();
+        toast('两步验证已开启，请保存恢复码', 'ok');
+      } catch (e) {
+        if (!aliveModal()) return;
+        setTotpBusy(false);
+        setTotpError((e && e.message) || '开启失败，请检查动态码后重试');
+      }
+    }
+
+    // 校验已开启状态下的密码与第二因素。
+    // 参数：无。
+    // 返回值：包含 password 与 code 的对象；校验失败返回 null 并展示错误。
+    function readEnabledCredentials() {
+      var passEl = bodyEl.querySelector('#account-totp-pass');
+      var codeEl = bodyEl.querySelector('#account-totp-second');
+      var pass = passEl ? passEl.value : '';
+      var code = codeEl ? codeEl.value.trim() : '';
+      if (!pass || !code) { setTotpError('请填写当前密码和动态验证码 / 恢复码'); return null; }
+      return { password: pass, code: code };
+    }
+
+    // 在弹窗内显示关闭或重新生成恢复码的二次确认区。
+    // 参数：action 为 'disable' 或 'regen'；creds 为密码与验证码。
+    // 返回值：无。
+    function showTotpConfirm(action, creds) {
+      var box = bodyEl.querySelector('#account-totp-confirm');
+      if (!box) return;
+      totp.pending = { action: action, password: creds.password, code: creds.code };
+      var isDisable = action === 'disable';
+      box.innerHTML = '<div class="int-result ' + (isDisable ? 'is-danger' : 'is-warn') + '"><strong>' + (isDisable ? '确认关闭两步验证？' : '确认重新生成恢复码？') + '</strong>' +
+        '<p>' + (isDisable ? '关闭后登录将不再要求动态验证码，当前恢复码也会全部失效。' : '旧的 10 个恢复码会全部失效，并生成新的 10 个一次性恢复码。') + '</p>' +
+        '<div class="int-actions"><button type="button" class="btn btn-quiet" id="account-totp-confirm-cancel">先不操作</button><span class="int-spacer"></span>' +
+        '<button type="button" class="btn ' + (isDisable ? 'btn-danger' : 'btn-primary') + '" id="account-totp-confirm-ok">' + (isDisable ? '确认关闭' : '确认重新生成') + '</button></div></div>';
+      var cancelBtn = box.querySelector('#account-totp-confirm-cancel');
+      if (cancelBtn) cancelBtn.addEventListener('click', function () { totp.pending = null; box.innerHTML = ''; });
+      var okBtn = box.querySelector('#account-totp-confirm-ok');
+      if (okBtn) okBtn.addEventListener('click', function () {
+        var pending = totp.pending;
+        if (!pending || totp.busy) return;
+        box.innerHTML = '';
+        totp.pending = null;
+        if (pending.action === 'disable') disableTotp(pending.password, pending.code);
+        else regenerateRecoveryCodes(pending.password, pending.code);
+      });
+    }
+
+    // 关闭两步验证并同步左下角菜单状态。
+    // 参数：password 为当前密码；code 为动态码或恢复码。
+    // 返回值：Promise<void>。
+    async function disableTotp(password, code) {
+      setTotpError('');
+      setTotpBusy(true, '正在关闭…');
+      try {
+        await api('/api/admin/totp/disable', { method: 'POST', body: { password: password, code: code } });
+        if (!aliveModal()) return;
+        updateUserMenuTotpState(false);
+        closeModal();
+        toast('两步验证已关闭', 'ok');
+      } catch (e) {
+        if (!aliveModal()) return;
+        setTotpBusy(false);
+        setTotpError((e && e.message) || '关闭失败，请检查密码和验证码');
+      }
+    }
+
+    // 重新生成一次性恢复码并展示新恢复码。
+    // 参数：password 为当前密码；code 为动态码或恢复码。
+    // 返回值：Promise<void>。
+    async function regenerateRecoveryCodes(password, code) {
+      setTotpError('');
+      setTotpBusy(true, '正在生成…');
+      try {
+        var res = await api('/api/admin/totp/recovery-codes/regenerate', { method: 'POST', body: { password: password, code: code } });
+        if (!aliveModal()) return;
+        totp.recoveryCodes = (res && res.recovery_codes) || [];
+        totp.mode = 'recovery';
+        totp.busy = false;
+        renderTotp();
+        toast('恢复码已重新生成，请保存', 'ok');
+      } catch (e) {
+        if (!aliveModal()) return;
+        setTotpBusy(false);
+        setTotpError((e && e.message) || '重新生成失败，请检查密码和验证码');
+      }
+    }
+
+    // 根据当前状态渲染两步验证弹窗内容与底部操作按钮。
+    // 参数：无。
+    // 返回值：无。
+    function renderTotp() {
+      var html = '';
+      if (totp.mode === 'disabled') {
+        html = '<div class="account-security-head"><strong>两步验证</strong><span class="badge">未开启</span></div>' +
+          '<p class="modal-lead">开启后，登录时除账号密码外还需输入身份验证器（Google Authenticator、Microsoft Authenticator 等）生成的 6 位动态码，并提供 10 个一次性恢复码。</p>' +
+          '<div class="int-result is-info"><strong>建议开启</strong><p>开启后即使密码泄露，没有你的身份验证器也无法登录。</p></div>' +
+          '<div class="form-error" id="account-totp-msg" role="alert"><span id="account-totp-msg-text"></span></div>';
+        bodyEl.innerHTML = html;
+        actionsEl.innerHTML = '<button class="btn btn-ghost" type="button" data-modal-close>取消</button>' +
+          '<button class="btn btn-primary" type="button" id="account-totp-setup-btn">' + icon('shield', 15) + '开启两步验证</button>';
+        var setupBtn = actionsEl.querySelector('#account-totp-setup-btn');
+        if (setupBtn) setupBtn.addEventListener('click', startTotpSetup);
+        return;
+      }
+      if (totp.mode === 'setup') {
+        var s = totp.setup || {};
+        html = '<div class="account-security-head"><strong>开启两步验证</strong><span class="badge accent">待验证</span></div>' +
+          '<p class="modal-lead">请用手机身份验证器扫描二维码，或手动输入密钥添加账号；然后输入验证器显示的 6 位动态码完成开启。密钥 10 分钟内有效。</p>' +
+          '<div class="totp-setup-grid">' +
+          (s.qr_svg ? '<div class="totp-qr" role="group" aria-label="两步验证二维码">' + s.qr_svg + '</div>' : '<div class="totp-qr totp-qr-empty">二维码生成失败，请使用右侧密钥手动添加</div>') +
+          '<div class="totp-setup-detail">' +
+          '<div class="secret-box"><div class="secret-label"><span>两步验证密钥（仅本次设置显示）</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(s.secret || '') + '">' + icon('copy', 13) + '复制密钥</button></div><div class="secret-value">' + esc(s.secret || '') + '</div></div>' +
+          '<div class="copy-row mt-8"><input class="input mono" readonly value="' + esc(s.otpauth_url || '') + '" aria-label="otpauth 链接"><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(s.otpauth_url || '') + '">复制 otpauth 链接</button></div>' +
+          '<div class="field mt-12"><label for="account-totp-code">输入身份验证器当前 6 位动态码</label><input class="input" id="account-totp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位数字"></div>' +
+          '</div></div>' +
+          '<div class="form-error" id="account-totp-msg" role="alert"><span id="account-totp-msg-text"></span></div>';
+        bodyEl.innerHTML = html;
+        actionsEl.innerHTML = '<button class="btn btn-ghost" type="button" id="account-totp-back">返回</button>' +
+          '<button class="btn btn-primary" type="button" id="account-totp-enable-btn">确认开启两步验证</button>';
+        var backBtn = actionsEl.querySelector('#account-totp-back');
+        if (backBtn) backBtn.addEventListener('click', function () { totp.mode = 'disabled'; totp.setup = null; renderTotp(); });
+        var enableBtn = actionsEl.querySelector('#account-totp-enable-btn');
+        if (enableBtn) enableBtn.addEventListener('click', enableTotp);
+        var codeInput = bodyEl.querySelector('#account-totp-code');
+        if (codeInput) codeInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); enableTotp(); } });
+        return;
+      }
+      if (totp.mode === 'recovery') {
+        var codes = totp.recoveryCodes || [];
+        html = '<div class="account-security-head"><strong>两步验证已开启</strong><span class="badge ok">已开启</span></div>' +
+          '<div class="int-result is-warn"><strong>请立即保存这 10 个一次性恢复码</strong><p>每个恢复码只能使用一次；关闭弹窗后无法再次查看。丢失身份验证器时可使用恢复码登录。</p></div>' +
+          '<div class="secret-box"><div class="secret-label"><span>一次性恢复码</span><button class="btn btn-ghost btn-sm" type="button" data-copy="' + esc(codes.join('\n')) + '">' + icon('copy', 13) + '复制全部</button></div><div class="secret-value">' + esc(codes.join('    ')) + '</div></div>';
+        bodyEl.innerHTML = html;
+        actionsEl.innerHTML = '<button class="btn btn-primary" type="button" data-modal-close>我已保存，关闭</button>';
+        return;
+      }
+      var enabledAt = state.user && state.user.totp_enabled_at ? fmtTime(state.user.totp_enabled_at) : '';
+      html = '<div class="account-security-head"><strong>两步验证</strong><span class="badge ok">已开启</span></div>' +
+        '<p class="modal-lead">' + (enabledAt ? '开启时间：' + esc(enabledAt) + '。' : '') + '登录时除账号密码外还需输入身份验证器动态码。如需更换验证器，请先关闭后重新开启。</p>' +
+        '<div class="form-grid"><div class="field"><label for="account-totp-pass">当前密码</label><div class="input-wrap"><input class="input" id="account-totp-pass" type="password" autocomplete="current-password"><button class="input-toggle" type="button" data-toggle-for="account-totp-pass" aria-label="显示密码">' + icon('eye', 17) + '</button></div></div>' +
+        '<div class="field"><label for="account-totp-second">动态验证码 / 恢复码</label><input class="input" id="account-totp-second" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位动态码或一次性恢复码"></div></div>' +
+        '<div class="int-result is-info"><p>重新生成恢复码会让旧的 10 个恢复码全部失效；关闭两步验证后登录只需账号密码。</p></div>' +
+        '<div id="account-totp-confirm" aria-live="polite"></div>' +
+        '<div class="form-error" id="account-totp-msg" role="alert"><span id="account-totp-msg-text"></span></div>';
+      bodyEl.innerHTML = html;
+      actionsEl.innerHTML = '<button class="btn btn-ghost" type="button" data-modal-close>关闭</button>' +
+        '<button class="btn btn-soft" type="button" id="account-totp-regen-btn">重新生成恢复码</button>' +
+        '<button class="btn btn-danger" type="button" id="account-totp-disable-btn">关闭两步验证</button>';
+      var regenBtn = actionsEl.querySelector('#account-totp-regen-btn');
+      if (regenBtn) regenBtn.addEventListener('click', function () {
+        setTotpError('');
+        var creds = readEnabledCredentials(); if (!creds) return;
+        showTotpConfirm('regen', creds);
+      });
+      var disableBtn = actionsEl.querySelector('#account-totp-disable-btn');
+      if (disableBtn) disableBtn.addEventListener('click', function () {
+        setTotpError('');
+        var creds = readEnabledCredentials(); if (!creds) return;
+        showTotpConfirm('disable', creds);
+      });
+    }
+    renderTotp();
+  }
+
   function registerCleanup(fn) {
     state.cleanup.push(fn);
   }
@@ -2537,9 +2914,20 @@
       '<aside class="sidebar" id="sidebar">' +
       '<div class="sidebar-brand"><span class="brand-mark brand-logo" aria-hidden="true"></span><div><div class="brand-name">消息中转站</div><div class="brand-sub">WECOM BRIDGE</div></div></div>' +
       '<nav class="nav" aria-label="主导航">' + navHTML + '</nav>' +
-      '<div class="sidebar-foot"><div class="user-chip"><span class="avatar">' + esc((state.user.username || '?').slice(0, 1).toUpperCase()) + '</span>' +
-      '<div class="user-meta"><div class="user-name">' + esc(state.user.username) + '</div><div class="user-role">' + (isAdmin ? '管理员' : '成员') + '</div></div>' +
-      '<button class="icon-btn" id="logout-btn" type="button" title="退出登录" aria-label="退出登录">' + icon('logout', 18) + '</button></div></div>' +
+      '<div class="sidebar-foot"><div class="user-menu-wrap" id="user-menu-wrap">' +
+      '<div class="user-chip"><button class="user-chip-trigger" id="user-menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu">' +
+      '<span class="avatar">' + esc((state.user.username || '?').slice(0, 1).toUpperCase()) + '</span>' +
+      '<span class="user-meta"><span class="user-name">' + esc(state.user.username) + '</span><span class="user-role">' + (isAdmin ? '管理员' : '成员') + '</span></span>' +
+      '<span class="user-chip-caret" aria-hidden="true">' + icon('chevronDown', 15) + '</span></button>' +
+      '<button class="icon-btn" id="logout-btn" type="button" title="退出登录" aria-label="退出登录">' + icon('logout', 18) + '</button></div>' +
+      '<div class="user-menu" id="user-menu" role="menu" aria-label="账号快捷操作" hidden>' +
+      '<div class="user-menu-head"><div class="user-menu-name">' + esc(state.user.username) + '</div><div class="user-menu-sub">' + (isAdmin ? '管理员' : '成员') + ' · 账号安全</div></div>' +
+      '<button class="user-menu-item" id="user-menu-password" type="button" role="menuitem">' + icon('key', 16) +
+      '<span><strong>修改密码</strong><small>修改后其他设备将下线</small></span></button>' +
+      '<button class="user-menu-item" id="user-menu-totp" type="button" role="menuitem">' + icon('shield', 16) +
+      '<span><strong>两步验证</strong><small>登录时增加动态码验证</small></span>' +
+      '<span class="badge' + (state.user.totp_enabled ? ' ok' : '') + '">' + (state.user.totp_enabled ? '已开启' : '未开启') + '</span></button>' +
+      '</div></div></div>' +
       '</aside>' +
       '<div class="sidebar-backdrop" id="sidebar-backdrop"></div>' +
       '<div class="main">' +
@@ -2556,6 +2944,42 @@
     document.getElementById('logout-btn').addEventListener('click', async function () {
       try { await api('/logout', { method: 'POST' }); } catch (e) { /* ignore */ }
       window.location.href = '/signin';
+    });
+    // 左下角账号菜单：点击用户名展开，提供修改密码与两步验证快捷入口。
+    var userMenuBtn = document.getElementById('user-menu-btn');
+    var userMenu = document.getElementById('user-menu');
+    function closeUserMenu(restoreFocus) {
+      if (!userMenu || !userMenuBtn) return;
+      var wasOpen = !userMenu.hidden;
+      userMenu.hidden = true;
+      userMenuBtn.setAttribute('aria-expanded', 'false');
+      if (wasOpen && restoreFocus) userMenuBtn.focus();
+    }
+    window.__closeUserMenu = closeUserMenu;
+    if (userMenuBtn && userMenu) {
+      userMenuBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var willOpen = userMenu.hidden;
+        userMenu.hidden = !willOpen;
+        userMenuBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+        if (willOpen) {
+          var firstItem = userMenu.querySelector('[role="menuitem"]');
+          if (firstItem) firstItem.focus();
+        }
+      });
+      userMenu.addEventListener('click', function (e) { e.stopPropagation(); });
+    }
+    var passwordMenuItem = document.getElementById('user-menu-password');
+    if (passwordMenuItem) passwordMenuItem.addEventListener('click', function () {
+      closeUserMenu(false);
+      if (window.__closeSidebar) window.__closeSidebar();
+      openAccountPasswordModal();
+    });
+    var totpMenuItem = document.getElementById('user-menu-totp');
+    if (totpMenuItem) totpMenuItem.addEventListener('click', function () {
+      closeUserMenu(false);
+      if (window.__closeSidebar) window.__closeSidebar();
+      openAccountTotpModal();
     });
     var sidebar = document.getElementById('sidebar');
     var backdrop = document.getElementById('sidebar-backdrop');
@@ -2673,6 +3097,7 @@
   async function renderRoute() {
     runCleanup();
     closeModal();
+    if (window.__closeUserMenu) window.__closeUserMenu(false);
     if (window.__closeSidebar) window.__closeSidebar();
     var path = location.pathname;
     var known = NAV.some(function (n) { return n.path === path; });
@@ -5932,6 +6357,7 @@
             try {
               var enabled = await api('/api/admin/totp/enable', { method: 'POST', body: { code: code } });
               state.totpRecoveryCodes = enabled.recovery_codes || [];
+              updateUserMenuTotpState(true);
               toast('两步验证已开启，请保存恢复码', 'ok');
               renderSettingsPage();
             } catch (e) { toast(e.message, 'err'); this.disabled = false; }
@@ -5951,6 +6377,7 @@
         try {
           await api('/api/admin/totp/disable', { method: 'POST', body: { password: pass, code: code } });
           state.totpRecoveryCodes = null;
+          updateUserMenuTotpState(false);
           toast('两步验证已关闭', 'ok');
           renderSettingsPage();
         } catch (e) { toast(e.message, 'err'); totpDisableBtn.disabled = false; }
@@ -6183,6 +6610,16 @@
   /* ---------------- 全局事件与启动 ---------------- */
 
   document.addEventListener('click', function (e) {
+    // 点击账号菜单以外的区域时收起左下角账号菜单。
+    var openUserMenu = document.getElementById('user-menu');
+    if (openUserMenu && !openUserMenu.hidden) {
+      var userMenuWrap = document.getElementById('user-menu-wrap');
+      if (userMenuWrap && !userMenuWrap.contains(e.target)) {
+        openUserMenu.hidden = true;
+        var menuToggle = document.getElementById('user-menu-btn');
+        if (menuToggle) menuToggle.setAttribute('aria-expanded', 'false');
+      }
+    }
     var link = e.target.closest ? e.target.closest('a[data-link]') : null;
     if (link) {
       var href = link.getAttribute('href');
@@ -6218,6 +6655,16 @@
   });
 
   window.addEventListener('popstate', function () { renderRoute(); });
+
+  // 按 Escape 收起左下角账号菜单，并把焦点还给菜单触发按钮。
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    var menu = document.getElementById('user-menu');
+    if (!menu || menu.hidden) return;
+    menu.hidden = true;
+    var trigger = document.getElementById('user-menu-btn');
+    if (trigger) { trigger.setAttribute('aria-expanded', 'false'); trigger.focus(); }
+  });
 
   async function init() {
     initPWAListeners();
