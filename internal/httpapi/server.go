@@ -178,6 +178,7 @@ func (s *Server) registerRoutes() {
 	m.HandleFunc("PUT /api/admin/bot", s.handleBotUpdate)
 	m.HandleFunc("POST /api/admin/bot/verify", s.handleBotVerify)
 	m.HandleFunc("POST /api/admin/bot/test-send", s.handleBotTestSend)
+	m.HandleFunc("GET /api/admin/bot/test-send", s.handleBotTestSend)
 	m.HandleFunc("POST /api/admin/bot/regenerate-sendkey", s.handleBotRegenerateSendKey)
 	m.HandleFunc("POST /api/admin/bot/generate-callback", s.handleBotGenerateCallback)
 
@@ -188,6 +189,7 @@ func (s *Server) registerRoutes() {
 	m.HandleFunc("DELETE /api/admin/bots/{id}", s.handleBotDelete)
 	m.HandleFunc("POST /api/admin/bots/{id}/verify", s.handleBotVerify)
 	m.HandleFunc("POST /api/admin/bots/{id}/test-send", s.handleBotTestSend)
+	m.HandleFunc("GET /api/admin/bots/{id}/test-send", s.handleBotTestSend)
 	m.HandleFunc("POST /api/admin/bots/{id}/generate-callback", s.handleBotGenerateCallback)
 	m.HandleFunc("POST /api/admin/bots/{id}/regenerate-sendkey", s.handleBotRegenerateSendKey)
 	m.HandleFunc("GET /api/admin/bots/{id}/webhook", s.handleWebhookGet)

@@ -570,6 +570,7 @@ func (s *Server) handleBotVerify(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleBotTestSend 管理页「发送测试消息」（成员也可使用，默认发送到路径指定的机器人）。
+// 支持 POST JSON 与管理页调试用的 GET 查询参数两种调用方式；GET 必须携带 X-Requested-With 头以避免被跨站请求触发。
 //
 // 参数：w 为响应写入器；r 为请求。
 // 返回值：无。
@@ -591,7 +592,28 @@ func (s *Server) handleBotTestSend(w http.ResponseWriter, r *http.Request) {
 		URL         string `json:"url"`
 		BtnTxt      string `json:"btntxt"`
 	}
-	if !decodeJSON(w, r, &req, 8<<20) {
+	if r.Method == http.MethodGet {
+		if !strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Requested-With")), "XMLHttpRequest") {
+			writeErr(w, http.StatusForbidden, "缺少请求标识")
+			return
+		}
+		params, err := parseSendParams(r)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		req.Msg = params["msg"]
+		req.MsgType = params["msg_type"]
+		req.ToUser = params["touser"]
+		req.ToParty = params["toparty"]
+		req.ToTag = params["totag"]
+		req.ImageBase64 = params["image_base64"]
+		req.ImageURL = params["image_url"]
+		req.Title = params["title"]
+		req.Description = params["description"]
+		req.URL = params["url"]
+		req.BtnTxt = params["btntxt"]
+	} else if !decodeJSON(w, r, &req, 8<<20) {
 		return
 	}
 	if strings.TrimSpace(req.Msg) == "" && (strings.TrimSpace(req.MsgType) == "" || strings.TrimSpace(req.MsgType) == "text" || strings.TrimSpace(req.MsgType) == "markdown") {
@@ -600,6 +622,10 @@ func (s *Server) handleBotTestSend(w http.ResponseWriter, r *http.Request) {
 	bot, ok := s.resolveBotForRequest(w, r)
 	if !ok {
 		return
+	}
+	msgTypeLabel := strings.ToLower(strings.TrimSpace(req.MsgType))
+	if msgTypeLabel == "" {
+		msgTypeLabel = "text"
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
@@ -617,7 +643,7 @@ func (s *Server) handleBotTestSend(w http.ResponseWriter, r *http.Request) {
 		BtnTxt:      req.BtnTxt,
 	}, sourceMeta{
 		Source:    "test",
-		Label:     "系统内测试发送（发送消息 / 配置向导测试）· 操作人 " + user.Username,
+		Label:     "系统内测试发送（" + r.Method + " · " + msgTypeLabel + "）· 操作人 " + user.Username,
 		IP:        clientIP(r),
 		UserAgent: r.UserAgent(),
 	})
