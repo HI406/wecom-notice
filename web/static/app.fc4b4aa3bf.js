@@ -138,6 +138,14 @@
       };
     }
     var body = JSON.stringify(payload, null, 2);
+    // 备注：sendkey / msg / msg_type 既可以放在 JSON 请求体里，也可以改用请求头
+    // X-Sendkey / X-Msg / X-Msg-Type 传递（键名不区分大小写）。下面给出等价写法，
+    // 方便像 Rin、Discord 这类只能在请求体里填业务字段、或只能在请求头里塞凭证的平台接入。
+    var bodyWithoutKey = Object.keys(payload)
+      .filter(function (k) { return k !== 'sendkey'; })
+      .reduce(function (acc, k) { acc[k] = payload[k]; return acc; }, {});
+    var bodyAlt = JSON.stringify(bodyWithoutKey, null, 2);
+    var textAlt = 'POST ' + baseUrl + '\nContent-Type: application/json\nX-Sendkey: ' + (payload.sendkey || '') + '\n\n' + bodyAlt;
     return {
       method: 'POST',
       url: baseUrl,
@@ -146,7 +154,8 @@
       payload: payload,
       query: null,
       body: body,
-      text: 'POST ' + baseUrl + '\nContent-Type: application/json\n\n' + body
+      text: 'POST ' + baseUrl + '\nContent-Type: application/json\n\n' + body,
+      textAlt: textAlt
     };
   }
 
@@ -524,7 +533,7 @@
         h += '<div class="int-option-block"><div class="int-option-label">请求方式</div><div class="segmented int-http-seg" id="int-http-method-seg" role="group" aria-label="请求方式">' +
           '<button type="button" data-int-http-method="POST" class="' + (method === 'POST' ? 'active' : '') + '" aria-pressed="' + (method === 'POST' ? 'true' : 'false') + '">POST</button>' +
           '<button type="button" data-int-http-method="GET" class="' + (method === 'GET' ? 'active' : '') + '" aria-pressed="' + (method === 'GET' ? 'true' : 'false') + '">GET</button></div>' +
-          '<p class="hint" id="int-http-method-hint">' + (method === 'GET' ? 'GET：参数拼在 URL 查询字符串中，不需要请求体，适合简单脚本或旧平台。' : 'POST：参数放在 JSON 请求体中，字段清晰，适合大多数程序和容器。') + '</p></div>';
+          '<p class="hint" id="int-http-method-hint">' + (method === 'GET' ? 'GET：参数拼在 URL 查询字符串中，不需要请求体，适合简单脚本或旧平台。' : 'POST：参数默认放在 JSON 请求体中，字段清晰，适合大多数程序和容器；也支持改用请求头 X-Sendkey / X-Msg / X-Msg-Type 传递（如 Rin 这类只能往请求头塞凭证的平台），两种写法效果一样。') + '</p></div>';
         h += '<div class="int-option-block"><div class="int-option-label">消息类型</div><div class="int-type-grid" id="int-msg-type-grid" role="group" aria-label="消息类型">' +
           PUSH_TYPE_DEFS.map(function (t) {
             var active = msgType === t.type;
@@ -550,7 +559,13 @@
         h += '<section class="card int-focus" aria-labelledby="int-step-title"><div class="int-eyebrow">第 4 步，共 6 步</div><h2 id="int-step-title" tabindex="-1">复制配置，填到你的程序或旧平台</h2><p class="int-desc">使用第 1 步选中的配置' + esc(botConfigLabel(bot)) + '。下面的示例已按你选择的「' + esc(cfg.method) + ' + ' + esc(pushTypeLabel(p.msgType)) + '（msg_type=' + esc(C.normalizePushMsgType(p.msgType)) + '）」生成，并填好了这次的通知密钥，可以直接粘贴使用。</p>';
         h += '<div class="int-config-meta"><span class="int-meta-pill"><strong>请求方式</strong>' + esc(cfg.method) + '</span><span class="int-meta-pill"><strong>消息类型</strong>' + esc(pushTypeLabel(p.msgType)) + '（' + esc(C.normalizePushMsgType(p.msgType)) + '）</span><button type="button" class="int-linkbtn int-config-edit" id="int-edit-options">修改请求方式或类型</button></div>';
         h += '<pre class="int-config-code" id="int-config-code" tabindex="0" aria-label="完整推送配置">' + esc(cfg.text) + '</pre>';
-        if (cfg.method === 'GET') h += '<p class="int-muted int-small">GET 示例不需要请求头与请求体，所有参数都在 URL 查询字符串中；参数中的密钥、换行和中文都已按 URL 规则编码。</p>';
+        if (cfg.method === 'GET') {
+          h += '<p class="int-muted int-small">GET 示例不需要请求头与请求体，所有参数都在 URL 查询字符串中；参数中的密钥、换行和中文都已按 URL 规则编码。</p>';
+        } else {
+          // POST 时额外展示「sendkey 放请求头」的等价写法，解决 Rin 等平台只能往请求头塞凭证的困惑。
+          h += '<p class="int-muted int-small" style="margin-top:10px"><strong>参数放哪都行：</strong><code>sendkey</code> / <code>msg</code> / <code>msg_type</code> 既可放在 JSON 请求体里（如上），也可以改用请求头 <code>X-Sendkey</code> / <code>X-Msg</code> / <code>X-Msg-Type</code> 传递，键名不区分大小写，效果完全一样。等价写法（请求头塞密钥、请求体只留业务字段）：</p>';
+          if (cfg.textAlt) h += '<pre class="int-config-code" id="int-config-code-alt" tabindex="0" aria-label="请求头塞密钥的等价配置">' + esc(cfg.textAlt) + '</pre>';
+        }
         h += '<div class="int-actions int-actions-wrap"><button type="button" class="btn btn-quiet" id="int-back-3">返回上一步</button><span class="int-spacer"></span><button type="button" class="btn btn-soft" data-int-copy="' + esc(cfg.text) + '" data-idle-label="复制完整配置" id="int-copy-config">复制完整配置</button><button type="button" class="btn btn-primary btn-lg" id="int-next-4">下一步：平台先发一条测试</button></div></section>';
         return h;
       }
@@ -728,7 +743,7 @@
               x.classList.toggle('active', on); x.setAttribute('aria-pressed', on ? 'true' : 'false');
             });
             var mh = q('#int-http-method-hint');
-            if (mh) mh.textContent = p.method === 'GET' ? 'GET：参数拼在 URL 查询字符串中，不需要请求体，适合简单脚本或旧平台。' : 'POST：参数放在 JSON 请求体中，字段清晰，适合大多数程序和容器。';
+            if (mh) mh.textContent = p.method === 'GET' ? 'GET：参数拼在 URL 查询字符串中，不需要请求体，适合简单脚本或旧平台。' : 'POST：参数默认放在 JSON 请求体中，字段清晰，适合大多数程序和容器；也支持改用请求头 X-Sendkey / X-Msg / X-Msg-Type 传递（如 Rin 这类只能往请求头塞凭证的平台），两种写法效果一样。';
           });
         });
         all('[data-int-msg-type]').forEach(function (btn) {
