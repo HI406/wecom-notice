@@ -2305,6 +2305,8 @@
       '<button type="button" class="btn btn-soft btn-sm" id="send-example-copy">' + icon('copy', 14) + '<span>复制示例</span></button></div>' +
       '<div class="send-example-meta" id="send-example-meta"></div>' +
       '<pre class="send-example-code" id="send-example-code" tabindex="0" aria-label="本次接口调用详情示例"></pre>' +
+      '<p class="send-example-alt-hint" id="send-example-alt-hint" hidden><strong>参数放哪都行：</strong><code>sendkey</code> / <code>msg</code> / <code>msg_type</code> 既可放 JSON 请求体（如上），也可改用请求头 <code>X-Sendkey</code> / <code>X-Msg</code> / <code>X-Msg-Type</code> 传递，键名不区分大小写，效果一样。等价写法：</p>' +
+      '<pre class="send-example-code" id="send-example-code-alt" tabindex="0" aria-label="请求头塞密钥的等价示例" hidden></pre>' +
       '<p class="send-example-note">' + icon('info', 14) + '<span>示例使用 <span class="mono">YOUR_SENDKEY</span> 占位；脚本接入时请替换为「通知接入」里创建的专用密钥。页面上的「发送到微信」会按当前选择的 POST / GET 方式真实调用。</span></p>' +
       '<div class="send-example-result" id="send-last-result" hidden></div>' +
       '</section>' +
@@ -2356,7 +2358,7 @@
           btn.setAttribute('aria-pressed', active ? 'true' : 'false');
         });
       }
-      if (methodHintEl) methodHintEl.textContent = sendMethod === 'GET' ? 'GET：参数拼在 URL 查询字符串里，不需要请求体；图片仅支持填写图片 URL。' : 'POST：参数放在 JSON 请求体里，支持上传本地图片或填写图片 URL。';
+      if (methodHintEl) methodHintEl.textContent = sendMethod === 'GET' ? 'GET：参数拼在 URL 查询字符串里，不需要请求体；图片仅支持填写图片 URL。' : 'POST：参数默认放在 JSON 请求体里，支持上传本地图片或填写图片 URL；也可改用请求头 X-Sendkey / X-Msg / X-Msg-Type 传递（如 Rin 这类平台），两种写法效果一样。';
     }
     // 读取当前表单，生成与真实发送一致的消息字段（不含占位符）。
     function collectFormFields() {
@@ -2411,10 +2413,24 @@
       if (data.totag) opts.totag = data.totag;
       var params = C.buildPushParams('YOUR_SENDKEY', opts);
       var baseUrl = location.origin + '/' + routeSuffix;
+      var exampleAltEl = document.getElementById('send-example-code-alt');
+      var exampleAltHintEl = document.getElementById('send-example-alt-hint');
       if (sendMethod === 'GET') {
         currentExampleText = 'GET ' + C.appendPushQuery(baseUrl, params);
+        if (exampleAltEl) exampleAltEl.hidden = true;
+        if (exampleAltHintEl) exampleAltHintEl.hidden = true;
       } else {
         currentExampleText = 'POST ' + baseUrl + '\nContent-Type: application/json\n\n' + JSON.stringify(params, null, 2);
+        // 等价写法：sendkey 放请求头 X-Sendkey，请求体只留业务字段
+        var paramsWithoutKey = Object.keys(params)
+          .filter(function (k) { return k !== 'sendkey'; })
+          .reduce(function (acc, k) { acc[k] = params[k]; return acc; }, {});
+        var altText = 'POST ' + baseUrl + '\nContent-Type: application/json\nX-Sendkey: YOUR_SENDKEY\n\n' + JSON.stringify(paramsWithoutKey, null, 2);
+        if (exampleAltEl) {
+          exampleAltEl.textContent = altText;
+          exampleAltEl.hidden = false;
+        }
+        if (exampleAltHintEl) exampleAltHintEl.hidden = false;
       }
       exampleCodeEl.textContent = currentExampleText;
       var recipientParts = [];
