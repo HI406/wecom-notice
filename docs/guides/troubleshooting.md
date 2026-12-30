@@ -95,6 +95,14 @@ curl -v http://127.0.0.1:18080/healthz
 
 > 兼容接口 `/{route}` 的参数错误、sendkey 错误与企业微信发送失败可能仍返回 HTTP 200，请以响应体中的 `errcode` 为准。
 
+### 第三方平台（Rin / Discord / 旧脚本）显示"测试成功"但实际没收到
+
+部分第三方 webhook 平台（如 Rin 的「测试」按钮）只看 HTTP 状态码是不是 2xx，**不解析响应体里的 `errcode`**。当 sendkey 对不上（`errcode=40001`）或路由不存在（`errcode=40003`）时，平台仍会显示"测试成功"，但 wecom-notice 实际并未发出消息。排查方法：
+
+- 到 wecom-notice 后台「消息记录」筛选对应机器人，看有没有新增一条 `source_label` 含你的推送令牌名、`direction=out` 的记录；
+- 若没有记录，多半是 **sendkey 复制时多了空格/字符不一致**（如字母 o 与数字 0 混淆），或 **route 路径写错**；
+- 参数既可放 JSON 请求体也可放请求头 `X-Sendkey` / `X-Msg` / `X-Msg-Type`（键名不区分大小写），两者混用也行，详见 [API 文档](api.md#主动推送兼容-wecomchan-的路径接口)。
+
 ### 发送图片失败
 
 - 图片大小不能超过 `MEDIA_MAX_IMAGE_BYTES`（默认 2MB，允许 64KB–10MB）；
