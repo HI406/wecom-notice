@@ -44,7 +44,7 @@ type Config struct {
 
 // buildVersion 是随源码维护并编译进二进制的语义化版本号（大版本=架构调整，中版本=功能升级，小版本=细节调整）。
 // 修改版本号后需要同步打 git tag（例如 v3.6.0），GitHub Actions 会据此发布同版本 Docker 镜像并更新 latest。
-var buildVersion = "3.8.0"
+var buildVersion = "3.8.1"
 
 // defaultSetupCodeCharset 是自动生成部署交接码时使用的字符集（去掉了 0/O/1/I 等易混字符）。
 const defaultSetupCodeCharset = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"

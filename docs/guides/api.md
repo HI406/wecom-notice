@@ -23,6 +23,8 @@ POST https://wecom.example.com/{route}
 
 `{route}` 为机器人的推送路径后缀，默认机器人为 `notify`。参数可来自 URL 查询参数、JSON 请求体（`Content-Type: application/json`，上限 1 MB）、表单（`application/x-www-form-urlencoded` 或 `multipart/form-data` 的文本字段），以及请求头 `X-Sendkey`、`X-Msg`、`X-Msg-Type`。键名不区分大小写。
 
+**参数放哪都行，任意混搭**：同一个 `sendkey` / `msg` / `msg_type` 可以分别走不同渠道——例如 `sendkey` 放请求头 `X-Sendkey`、`msg` 放 JSON 请求体，wecom-notice 会把几处收集到的参数合并后统一处理（后收集的覆盖先收集的：URL query → 请求头 → 请求体）。这适合 Rin、Discord 这类"凭证只能塞请求头、业务字段只能填请求体"的平台。注意：若同一个字段既在请求头又在请求体里出现，**以请求体为准**。
+
 ### 参数
 
 | 参数 | 必填 | 说明 |
@@ -53,6 +55,12 @@ curl -X POST 'https://wecom.example.com/notify' \
 curl -X POST 'https://wecom.example.com/notify' \
   -H 'X-Sendkey: sk_example-sendkey-not-real' \
   -d 'msg=服务器重启通知&touser=zhangsan|lisi'
+
+# 混合：sendkey 放请求头，msg/msg_type 放 JSON 请求体（Rin 等平台推荐）
+curl -X POST 'https://wecom.example.com/notify' \
+  -H 'Content-Type: application/json' \
+  -H 'X-Sendkey: sk_example-sendkey-not-real' \
+  -d '{"msg":"Rin 发布了新文章","msg_type":"text"}'
 
 # 链接卡片
 curl -X POST 'https://wecom.example.com/notify' \

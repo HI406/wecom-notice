@@ -137,6 +137,14 @@
       };
     }
     var body = JSON.stringify(payload, null, 2);
+    // 备注：sendkey / msg / msg_type 既可以放在 JSON 请求体里，也可以改用请求头
+    // X-Sendkey / X-Msg / X-Msg-Type 传递（键名不区分大小写）。下面给出等价写法，
+    // 方便像 Rin、Discord 这类只能在请求体里填业务字段、或只能在请求头里塞凭证的平台接入。
+    var bodyWithoutKey = Object.keys(payload)
+      .filter(function (k) { return k !== 'sendkey'; })
+      .reduce(function (acc, k) { acc[k] = payload[k]; return acc; }, {});
+    var bodyAlt = JSON.stringify(bodyWithoutKey, null, 2);
+    var textAlt = 'POST ' + baseUrl + '\nContent-Type: application/json\nX-Sendkey: ' + (payload.sendkey || '') + '\n\n' + bodyAlt;
     return {
       method: 'POST',
       url: baseUrl,
@@ -145,7 +153,8 @@
       payload: payload,
       query: null,
       body: body,
-      text: 'POST ' + baseUrl + '\nContent-Type: application/json\n\n' + body
+      text: 'POST ' + baseUrl + '\nContent-Type: application/json\n\n' + body,
+      textAlt: textAlt
     };
   }
 
